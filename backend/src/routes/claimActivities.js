@@ -1,4 +1,4 @@
-import express from 'express';
+import express from "express";
 import {
   getActivities,
   getActivitiesByClaim,
@@ -6,22 +6,22 @@ import {
   createActivity,
   updateActivity,
   deleteActivity,
-} from '../controllers/claimActivityController.js';
-import { protect } from '../middleware/auth.js';
+  saveDelayReason,
+} from "../controllers/claimActivityController.js";
+import { protect } from "../middleware/auth.js";
 
 const router = express.Router();
 
 router.use(protect);
 
-router
-  .route('/')
-  .get(getActivities)
-  .post(createActivity);
+router.route("/").get(getActivities).post(createActivity);
 
-router.get('/claim/:claimId', getActivitiesByClaim);
+router.get("/claim/:claimId", getActivitiesByClaim);
+
+router.patch("/:id/delay-reason", saveDelayReason);
 
 router
-  .route('/:id')
+  .route("/:id")
   .get(getActivity)
   .put(updateActivity)
   .delete(deleteActivity);

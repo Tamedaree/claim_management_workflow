@@ -79,14 +79,20 @@ export const getClaims = async (req, res, next) => {
       ];
     }
 
-    const skip = (Number(page) - 1) * Number(limit);
+    const pageNum = Math.max(1, Number(page) || 1);
+    const rawLimit = String(limit ?? "50").toLowerCase();
+    const unlimited = rawLimit === "0" || rawLimit === "all";
+    const take = unlimited
+      ? undefined
+      : Math.min(Math.max(1, Number(limit) || 50), 20000);
+    const skip = unlimited ? undefined : (pageNum - 1) * take;
 
     const [claims, total] = await Promise.all([
       prisma.claim.findMany({
         where,
         orderBy: { createdAt: "desc" },
-        skip,
-        take: Number(limit),
+        ...(skip !== undefined ? { skip } : {}),
+        ...(take !== undefined ? { take } : {}),
       }),
       prisma.claim.count({ where }),
     ]);
@@ -95,8 +101,8 @@ export const getClaims = async (req, res, next) => {
       success: true,
       count: claims.length,
       total,
-      page: Number(page),
-      pages: Math.ceil(total / Number(limit)),
+      page: pageNum,
+      pages: take ? Math.ceil(total / take) : 1,
       data: claims,
     });
   } catch (error) {

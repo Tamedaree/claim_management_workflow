@@ -45,6 +45,12 @@ import {
 import { useExistingClaimCheck } from "@/hooks/useExistingClaimCheck";
 import ExistingClaimAlert from "@/components/claims/ExistingClaimAlert";
 import api from "@/api/api";
+import {
+  isValidPolicyNumber,
+  isValidPlateNumber,
+  isValidClaimNumber,
+  parseClaimAmount,
+} from "@/lib/fieldValidation";
 
 function StepBadge({ n, color }) {
   return (
@@ -74,11 +80,8 @@ function validateForm(form) {
   const cn = (form.claim_number || "").trim();
   if (!cn) {
     errors.claim_number = "Claim number is required";
-  } else if (cn.length < 3 || cn.length > 40) {
-    errors.claim_number = "Claim number must be 3–40 characters";
-  } else if (!/^[A-Za-z0-9/-]+$/.test(cn)) {
-    errors.claim_number =
-      "Claim number may only contain letters, numbers, - or /";
+  } else if (!isValidClaimNumber(cn)) {
+    errors.claim_number = "Claim number: 3–40 chars; letters, numbers, - or /";
   }
 
   if (!form.claimant_name?.trim()) {
@@ -120,13 +123,64 @@ function validateForm(form) {
     }
   }
 
-  // Amount: required, number, > 0
-  if (form.claim_amount === "" || form.claim_amount == null) {
-    errors.claim_amount = "Claim amount is required";
-  } else if (Number.isNaN(Number(form.claim_amount))) {
-    errors.claim_amount = "Enter a valid number";
-  } else if (Number(form.claim_amount) <= 0) {
-    errors.claim_amount = "Claim amount must be greater than 0";
+  const hasReopen =
+    Number(form.previous_claim_amount) > 0 ||
+    (form.additional_approval_amount !== "" &&
+      form.additional_approval_amount != null) ||
+    (form.additional_approved_amount !== "" &&
+      form.additional_approved_amount != null);
+
+  if (hasReopen) {
+    const add = parseClaimAmount(
+      form.additional_approval_amount === "" ||
+        form.additional_approval_amount == null
+        ? "0"
+        : form.additional_approval_amount,
+    );
+    const prev = parseClaimAmount(form.previous_claim_amount || "0");
+    const total = (prev.ok ? prev.value : 0) + (add.ok ? add.value : 0);
+
+    if (
+      form.additional_approval_amount !== "" &&
+      form.additional_approval_amount != null &&
+      !add.ok &&
+      add.reason !== "required"
+    ) {
+      errors.additional_approval_amount =
+        "Enter a valid additional amount (or leave blank)";
+    }
+
+    if (total <= 0) {
+      const claimAmt = parseClaimAmount(form.claim_amount);
+      if (!claimAmt.ok || claimAmt.value <= 0) {
+        errors.claim_amount = "Working amount must be greater than 0";
+      }
+    }
+  } else {
+    const amt = parseClaimAmount(form.claim_amount);
+    if (!amt.ok) {
+      if (amt.reason === "required")
+        errors.claim_amount = "Claim amount is required";
+      else if (amt.reason === "positive")
+        errors.claim_amount = "Amount must be greater than 0";
+      else if (amt.reason === "percent")
+        errors.claim_amount = "Percent cannot exceed 100";
+      else
+        errors.claim_amount =
+          "Enter a number (you may use commas, ETB, or % — we save the number)";
+    }
+  }
+
+  if (form.policy_number?.trim() && !isValidPolicyNumber(form.policy_number)) {
+    errors.policy_number = "Policy may use letters, numbers, spaces, - / .";
+  }
+
+  if (form.insurance_type === "Motor") {
+    if (!(form.plate_number || "").trim()) {
+      errors.plate_number = "Plate number is required for Motor";
+    } else if (!isValidPlateNumber(form.plate_number)) {
+      errors.plate_number = "Plate may use letters, numbers, spaces, - / .";
+    }
   }
 
   if (
@@ -193,13 +247,23 @@ function recomputeAdditionalApproved(formOrPartial) {
 
 function buildPayload(form) {
   const yes = (v) => v === "yes";
-  const previous = Number(form.previous_claim_amount) || 0;
-  const additional = Number(form.additional_approval_amount) || 0;
-  const combined =
-    Number(form.additional_approved_amount) ||
-    previous + additional ||
-    Number(form.claim_amount) ||
-    0;
+  const prevParsed = parseClaimAmount(form.previous_claim_amount);
+  const addParsed = parseClaimAmount(form.additional_approval_amount);
+  const claimParsed = parseClaimAmount(form.claim_amount);
+  const approvedParsed = parseClaimAmount(form.additional_approved_amount);
+
+  const previous = prevParsed.ok ? prevParsed.value : 0;
+  const additional = addParsed.ok ? addParsed.value : 0;
+
+  // Prefer explicit additional_approved, else previous + additional, else claim_amount
+  let combined = 0;
+  if (approvedParsed.ok && approvedParsed.value > 0) {
+    combined = approvedParsed.value;
+  } else if (previous > 0 || additional > 0) {
+    combined = previous + additional;
+  } else if (claimParsed.ok) {
+    combined = claimParsed.value;
+  }
 
   return {
     ...form,
@@ -211,8 +275,10 @@ function buildPayload(form) {
     has_independent_assessor: yes(form.has_independent_assessor),
     claim_amount: combined,
     final_approval_amount:
-      form.final_approval_amount !== ""
-        ? Number(form.final_approval_amount)
+      form.final_approval_amount !== "" && form.final_approval_amount != null
+        ? parseClaimAmount(form.final_approval_amount).ok
+          ? parseClaimAmount(form.final_approval_amount).value
+          : combined || null
         : combined || null,
     rebid_participating_garages: yes(form.is_rebid)
       ? form.rebid_participating_garages
@@ -834,11 +900,11 @@ export default function NewGioCaseForm({ user }) {
                 <span className="text-red-500">*</span>
               </Label>
               <Input
-                type="number"
-                min="0.01"
-                step="0.01"
+                type="text"
+                inputMode="decimal"
                 value={form.claim_amount}
                 onChange={(e) => set("claim_amount", e.target.value)}
+                placeholder="e.g. 80000 or 50%"
                 className={`h-11 ${errors.claim_amount ? "border-red-500 focus-visible:ring-red-500" : ""}`}
               />
               <FieldError message={errors.claim_amount} />
@@ -1541,9 +1607,11 @@ export default function NewGioCaseForm({ user }) {
                   : "Amount"}
               </Label>
               <Input
-                type="number"
+                type="text"
+                inputMode="decimal"
                 value={form.claim_amount}
                 onChange={(e) => set("claim_amount", e.target.value)}
+                placeholder="e.g. 80000 or 50%"
                 readOnly={lookupMode === "reuse"}
                 className={lookupMode === "reuse" ? "bg-muted/50" : ""}
               />

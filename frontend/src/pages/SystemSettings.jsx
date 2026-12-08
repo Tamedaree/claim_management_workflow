@@ -35,7 +35,17 @@ import {
   ChevronRight,
 } from "lucide-react";
 
-const DOC_TYPE_OPTIONS = ["pdf", "jpg", "jpeg", "png", "docx", "xlsx"];
+const DOC_TYPE_OPTIONS = [
+  "pdf",
+  "doc",
+  "docx",
+  "xls",
+  "xlsx",
+  "jpg",
+  "jpeg",
+  "png",
+  "txt",
+];
 
 const NAV_ITEMS = [
   {
@@ -442,50 +452,81 @@ export default function SystemSettings() {
                 desc="Upload limits, allowed formats, and document permissions"
               />
 
+              <SettingsCard title="Document Upload Control">
+                <ToggleRow
+                  icon={FileText}
+                  label="Enable document uploads"
+                  desc="Allow authorized users to upload supporting claim documents"
+                  checked={settings.doc_upload_enabled ?? true}
+                  onChange={(v) => set("doc_upload_enabled", v)}
+                  highlight
+                  last
+                />
+              </SettingsCard>
+
               <SettingsCard title="Upload Limits">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <NumberField
                     label="Maximum Upload Size"
                     suffix="MB"
-                    value={settings.doc_max_upload_mb}
+                    value={settings.doc_max_upload_mb ?? 10}
                     onChange={(v) => set("doc_max_upload_mb", v)}
                   />
                   <NumberField
                     label="Max Files Per Submission"
-                    value={settings.doc_max_files_per_submission}
+                    value={settings.doc_max_files_per_submission ?? 10}
                     onChange={(v) => set("doc_max_files_per_submission", v)}
                   />
                 </div>
+                <p className="text-xs text-muted-foreground">
+                  Maximum upload size applies to each individual file.
+                </p>
               </SettingsCard>
 
               <SettingsCard title="Allowed File Types">
-                <div className="flex flex-wrap gap-2">
-                  {DOC_TYPE_OPTIONS.map((t) => {
-                    const active = settings.doc_allowed_types.includes(t);
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-xs text-muted-foreground">
+                    Select the file extensions authorized for upload.
+                  </p>
+                  <span className="text-xs font-medium text-muted-foreground">
+                    {settings.doc_allowed_types.length} selected
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                  {DOC_TYPE_OPTIONS.map((type) => {
+                    const active = settings.doc_allowed_types.includes(type);
+
                     return (
-                      <button
-                        key={t}
-                        type="button"
-                        onClick={() => toggleDocType(t)}
-                        className={`px-3.5 py-1.5 rounded-full text-xs font-semibold border transition-all ${
+                      <label
+                        key={type}
+                        className={`flex items-center gap-2 p-3 rounded-xl border cursor-pointer transition-colors ${
                           active
-                            ? "bg-primary text-primary-foreground border-primary shadow-sm"
-                            : "bg-white text-muted-foreground border-border hover:border-primary/40"
+                            ? "border-primary bg-primary/5"
+                            : "border-border hover:bg-muted/50"
                         }`}
                       >
-                        .{t}
-                      </button>
+                        <input
+                          type="checkbox"
+                          checked={active}
+                          onChange={() => toggleDocType(type)}
+                          className="accent-primary"
+                        />
+                        <span className="text-sm font-medium">.{type}</span>
+                      </label>
                     );
                   })}
                 </div>
+
                 <Divider />
+
                 <div className="space-y-1.5">
                   <Label className="text-xs font-medium">
                     Document Categories
                   </Label>
                   <Input
                     className="h-10"
-                    value={settings.doc_categories.join(", ")}
+                    value={(settings.doc_categories || []).join(", ")}
                     onChange={(e) =>
                       set(
                         "doc_categories",

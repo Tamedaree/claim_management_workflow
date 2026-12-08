@@ -265,6 +265,27 @@ enum WorkflowStageType {
   Both
 }
 
+enum ChecklistDocumentStatus {
+  Pending
+  Received
+  Not_Applicable
+}
+
+enum ChecklistAuditAction {
+  INITIALIZED
+  DOCUMENT_RECEIVED
+  DOCUMENT_REPLACED
+  DOCUMENT_UPDATED
+  MARKED_NOT_APPLICABLE
+  MARKED_APPLICABLE
+  DOCUMENT_DELETED
+  FILE_DELETED
+  TEMPLATE_CREATED
+  TEMPLATE_UPDATED
+  TEMPLATE_ACTIVATED
+  TEMPLATE_DEACTIVATED
+}
+
 enum WorkflowDepartment {
   GIO
   Claim_Division
@@ -386,12 +407,14 @@ model Claim {
   registration_completed_by_name String?
   registration_completed_at      DateTime?
 
-  createdAt     DateTime        @default(now())
-  updatedAt     DateTime        @updatedAt
-  activities    ClaimActivity[]
-  actions       ClaimAction[]
-  garages       ClaimGarage[]
-  notifications Notification[]
+  createdAt          DateTime                 @default(now())
+  updatedAt          DateTime                 @updatedAt
+  activities         ClaimActivity[]
+  actions            ClaimAction[]
+  garages            ClaimGarage[]
+  notifications      Notification[]
+  checklistDocuments ClaimChecklistDocument[]
+  supportingDocuments SupportingDocument[]
 
   @@index([is_deleted, createdAt])
   @@index([is_deleted, workflow_type, status])
@@ -407,6 +430,26 @@ model Claim {
   @@index([is_subrogation])
   @@index([is_reinsurance])
   @@index([gio_case_reason])
+}
+
+model SupportingDocument {
+  id           String   @id @default(cuid())
+  claimId      String
+  name         String
+  url          String
+  storedName   String   @unique
+  mimeType     String?
+  size         Int?
+  originalName String?
+  uploadedById String?
+  uploadedBy   String?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  claim Claim @relation(fields: [claimId], references: [id], onDelete: Cascade)
+
+  @@index([claimId])
+  @@index([uploadedById])
 }
 
 model ApprovalThreshold {
@@ -462,6 +505,10 @@ model ClaimActivity {
   started_at            DateTime?
   completed_at          DateTime?
   comments              String?
+  delay_reason          String?
+  delay_reason_by_id    String?
+  delay_reason_by_name  String?
+  delay_reason_at       DateTime?
   documents             String[]
   is_overdue            Boolean        @default(false)
   due_date              DateTime?
@@ -581,6 +628,7 @@ model SystemSettings {
   doc_allow_replace             Boolean  @default(true)
   doc_allow_download            Boolean  @default(true)
   doc_allow_delete              Boolean  @default(false)
+  doc_upload_enabled            Boolean @default(true)
   doc_require_remarks_on_change Boolean  @default(true)
 
   sec_min_password_length                 Int     @default(8)
@@ -628,20 +676,172 @@ model AccessLog {
   id         String   @id @default(cuid())
   requestId  String   @unique
   actorId    String?
+  actorEmail String?
   actorRole  Role?
   method     String
   path       String
   statusCode Int?
   ip         String?
   userAgent  String?
-  action     String? // "LOGIN_SUCCESS" | "LOGIN_FAILED" | "VIEW_CLAIM" | "EXPORT" | "API_CALL"
-  claimId    String? // set when the request targets a specific claim — huge for "who viewed claim X"
+  action     String?
+  claimId    String?
   durationMs Int?
   createdAt  DateTime @default(now())
 
   @@index([actorId])
+  @@index([actorEmail])
   @@index([claimId])
   @@index([path])
   @@index([createdAt])
   @@index([ip])
+}
+
+// ==================== CLAIM DOCUMENT CHECKLIST ====================
+
+model DocumentChecklistTemplate {
+  id             String        @id @default(cuid())
+  insurance_type InsuranceType @unique
+  name           String
+  description    String?
+  version        Int           @default(1)
+  is_active      Boolean       @default(true)
+
+  created_by_id String?
+  updated_by_id String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  items DocumentChecklistTemplateItem[]
+
+  @@index([insurance_type, is_active])
+}
+
+model DocumentChecklistTemplateItem {
+  id          String  @id @default(cuid())
+  template_id String
+  code        String
+  name        String
+  description String?
+  sort_order  Int     @default(0)
+
+  is_required    Boolean @default(true)
+  is_conditional Boolean @default(false)
+  condition_note String?
+
+  is_active Boolean @default(true)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  template DocumentChecklistTemplate @relation(fields: [template_id], references: [id], onDelete: Cascade)
+
+  @@unique([template_id, code])
+  @@index([template_id, sort_order])
+}
+
+model ClaimChecklistDocument {
+  id       String @id @default(cuid())
+  claim_id String
+
+  // Snapshot of the template at initialization
+  template_id      String?
+  template_version Int     @default(1)
+  template_item_id String?
+
+  item_code     String
+  document_name String
+  description   String?
+  sort_order    Int     @default(0)
+
+  is_required    Boolean @default(true)
+  is_conditional Boolean @default(false)
+  condition_note String?
+
+  status            ChecklistDocumentStatus @default(Pending)
+  remarks           String?
+
+  received_at       DateTime?
+  received_by_id    String?
+  received_by_name  String?
+  received_by_role  String?
+
+  is_deleted    Boolean   @default(false)
+  deleted_at    DateTime?
+  deleted_by_id String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  claim Claim @relation(fields: [claim_id], references: [id], onDelete: Cascade)
+
+  versions ClaimChecklistDocumentVersion[]
+
+  @@unique([claim_id, item_code])
+  @@index([claim_id, sort_order])
+  @@index([claim_id, status])
+  @@index([template_item_id])
+}
+
+model ClaimChecklistDocumentVersion {
+  id                    String @id @default(cuid())
+  checklist_document_id String
+
+  version_number Int
+
+  // Private storage information; never expose storage_path to clients
+  storage_path      String
+  original_filename String
+  stored_filename   String
+  mime_type         String
+  file_extension    String
+  file_size         Int
+  file_hash         String?
+
+  remarks String?
+
+  uploaded_by_id   String
+  uploaded_by_name String
+  uploaded_by_role Role
+
+  is_current    Boolean   @default(true)
+  is_deleted    Boolean   @default(false)
+  deleted_at    DateTime?
+  deleted_by_id String?
+
+  createdAt DateTime @default(now())
+
+  checklist_document ClaimChecklistDocument @relation(fields: [checklist_document_id], references: [id], onDelete: Cascade)
+
+  @@unique([checklist_document_id, version_number])
+  @@index([checklist_document_id, is_current])
+  @@index([uploaded_by_id])
+}
+
+model ClaimChecklistAuditLog {
+  id String @id @default(cuid())
+
+  claim_id              String
+  checklist_document_id String?
+  template_id           String?
+
+  action ChecklistAuditAction
+
+  actor_id   String?
+  actor_name String?
+  actor_role Role?
+
+  old_values Json?
+  new_values Json?
+  remarks    String?
+
+  ip_address String?
+  user_agent String?
+
+  createdAt DateTime @default(now())
+
+  @@index([claim_id, createdAt])
+  @@index([checklist_document_id, createdAt])
+  @@index([actor_id, createdAt])
+  @@index([template_id, createdAt])
 }

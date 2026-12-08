@@ -1,5 +1,5 @@
 import { useState, useEffect } from "react";
-import { useOutletContext, Link } from "react-router-dom";
+import { useOutletContext, Link, useNavigate } from "react-router-dom";
 import api from "@/api/api";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -90,6 +90,31 @@ export default function ClaimSearch() {
   const workflowScope = getWorkflowScopeForRole(user?.role);
   const isScopedAll = workflowScope === "all";
   const isScopedGio = workflowScope === "GIO_Approval";
+
+  const navigate = useNavigate();
+
+  const [openingChecklistId, setOpeningChecklistId] = useState(null);
+  const [checklistError, setChecklistError] = useState("");
+
+  const isSecretary = user?.role === "secretary";
+
+  const handleOpenChecklist = async (claim) => {
+    setOpeningChecklistId(claim.id);
+    setChecklistError("");
+
+    try {
+      await api.post(`/claim-document-checklists/${claim.id}/initialize`);
+
+      navigate(`/claims/${claim.id}/document-checklist`);
+    } catch (error) {
+      setChecklistError(
+        error.response?.data?.message ||
+          "Unable to open the document checklist.",
+      );
+    } finally {
+      setOpeningChecklistId(null);
+    }
+  };
 
   // Initial load
   useEffect(() => {
@@ -425,6 +450,12 @@ export default function ClaimSearch() {
       </div>
 
       {/* Results */}
+      {checklistError && (
+        <div className="text-sm text-red-600 bg-red-50 p-3 rounded-md">
+          {checklistError}
+        </div>
+      )}
+
       {sorted.length === 0 ? (
         <Card className="border-0 shadow-sm">
           <CardContent className="py-12 text-center">
@@ -440,50 +471,68 @@ export default function ClaimSearch() {
             const overdue = isClaimOverdue?.(c);
             const aging = getClaimAging?.(c) || 0;
 
+            const supportsChecklist = ["Motor", "Marine"].includes(
+              c.insurance_type,
+            );
+
             return (
-              <Link key={c.id} to={`/claims/${c.id}`}>
-                <Card className="border-0 shadow-sm hover:shadow-md hover:border-primary/20 transition-all cursor-pointer">
-                  <CardContent className="p-3 flex items-center gap-3">
+              <Card
+                key={c.id}
+                className="border-0 shadow-sm hover:shadow-md transition-all"
+              >
+                <CardContent className="p-3 flex items-center gap-3">
+                  <Link
+                    to={`/claims/${c.id}`}
+                    className="flex items-center gap-3 flex-1 min-w-0"
+                  >
                     <div className="w-10 h-10 rounded-lg bg-primary/10 flex items-center justify-center shrink-0">
                       <FileText className="w-5 h-5 text-primary" />
                     </div>
+
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center gap-2 flex-wrap">
                         <span className="text-sm font-medium">
                           {c.claim_reference}
                         </span>
+
                         <Badge
                           className={`text-[10px] ${STATUS_COLORS[c.status]}`}
                         >
                           {c.status?.replace(/_/g, " ")}
                         </Badge>
+
                         <Badge
                           className={`text-[10px] ${PRIORITY_COLORS[c.priority]}`}
                         >
                           {c.priority}
                         </Badge>
+
                         {overdue && (
                           <Badge className="text-[10px] bg-red-100 text-red-700">
                             <AlertTriangle className="w-3 h-3 mr-0.5" />
                             Overdue
                           </Badge>
                         )}
+
                         {c.workflow_stage && (
                           <Badge variant="outline" className="text-[10px]">
                             {c.workflow_stage}
                           </Badge>
                         )}
                       </div>
+
                       <div className="flex items-center gap-2 mt-1 text-xs text-muted-foreground flex-wrap">
                         <span>{c.claimant_name}</span>
                         <span>·</span>
                         <span>{c.insurance_type}</span>
+
                         {c.plate_number && (
                           <>
                             <span>·</span>
                             <span className="font-mono">{c.plate_number}</span>
                           </>
                         )}
+
                         <span>·</span>
                         <span>
                           {c.current_department
@@ -492,6 +541,7 @@ export default function ClaimSearch() {
                               ? c.workflow_type.replace(/_/g, " ")
                               : c.originating_office || "—"}
                         </span>
+
                         {aging > 0 && (
                           <>
                             <span>·</span>
@@ -503,6 +553,7 @@ export default function ClaimSearch() {
                         )}
                       </div>
                     </div>
+
                     <div className="text-right shrink-0">
                       <p className="text-sm font-bold text-primary">
                         {formatCurrency(c.claim_amount)}
@@ -513,9 +564,24 @@ export default function ClaimSearch() {
                         </p>
                       )}
                     </div>
-                  </CardContent>
-                </Card>
-              </Link>
+                  </Link>
+
+                  {isSecretary && supportsChecklist && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      disabled={openingChecklistId === c.id}
+                      onClick={() => handleOpenChecklist(c)}
+                      className="shrink-0 gap-2 bg-indigo-600 text-white shadow-sm hover:bg-violet-700 hover:shadow-md transition-all duration-200"
+                    >
+                      <FileText className="h-4 w-4" />
+                      {openingChecklistId === c.id
+                        ? "Opening..."
+                        : "Open Checklist"}
+                    </Button>
+                  )}
+                </CardContent>
+              </Card>
             );
           })}
         </div>

@@ -116,7 +116,7 @@ export default function AuditTrail() {
   const { toast } = useToast();
   const { user } = useOutletContext();
   const role = user?.role;
-  const [tab, setTab] = useState("access"); 
+  const [tab, setTab] = useState("access");
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
   const [search, setSearch] = useState("");
@@ -595,7 +595,12 @@ export default function AuditTrail() {
                       </TableCell>
                       <TableCell className="text-xs">
                         <div className="font-medium">
-                          {r.actorName || r.actorId || "—"}
+                          {r.actorName ||
+                            r.actorEmail ||
+                            r.actorId ||
+                            (r.action === "LOGIN_FAILED"
+                              ? "Unknown login attempt"
+                              : "—")}
                         </div>
                         <div className="text-[10px] text-muted-foreground">
                           {r.actorRole || "—"}

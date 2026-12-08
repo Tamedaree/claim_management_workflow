@@ -18,6 +18,12 @@ import { Save, ArrowLeft } from "lucide-react";
 import { MOTOR_COVER_TYPES } from "@/lib/roleConfig";
 import FileUploadSection from "@/components/claims/FileUploadSection";
 import ExistingClaimAlert from "@/components/claims/ExistingClaimAlert";
+import {
+  isValidPolicyNumber,
+  isValidPlateNumber,
+  isValidClaimNumber,
+  parseClaimAmount,
+} from "@/lib/fieldValidation";
 
 function FieldError({ message }) {
   if (!message) return null;
@@ -30,19 +36,29 @@ function validateCompleteRegistration(form) {
   const cn = (form.claim_number || "").trim();
   if (!cn) {
     errors.claim_number = "Claim number is required";
-  } else if (cn.length < 3 || cn.length > 40) {
-    errors.claim_number = "Claim number must be 3–40 characters";
-  } else if (!/^[A-Za-z0-9/-]+$/.test(cn)) {
-    errors.claim_number =
-      "Claim number may only contain letters, numbers, - or /";
+  } else if (!isValidClaimNumber(cn)) {
+    errors.claim_number = "Claim number: 3–40 chars; letters, numbers, - or /";
   }
 
-  if (form.claim_amount === "" || form.claim_amount == null) {
-    errors.claim_amount = "Claim amount is required";
-  } else if (Number.isNaN(Number(form.claim_amount))) {
-    errors.claim_amount = "Enter a valid number";
-  } else if (Number(form.claim_amount) <= 0) {
-    errors.claim_amount = "Claim amount must be greater than 0";
+  if (form.policy_number?.trim() && !isValidPolicyNumber(form.policy_number)) {
+    errors.policy_number = "Policy may use letters, numbers, spaces, - / .";
+  }
+
+  if (form.plate_number?.trim() && !isValidPlateNumber(form.plate_number)) {
+    errors.plate_number = "Plate may use letters, numbers, spaces, - / .";
+  }
+
+  const amt = parseClaimAmount(form.claim_amount);
+  if (!amt.ok) {
+    if (amt.reason === "required")
+      errors.claim_amount = "Claim amount is required";
+    else if (amt.reason === "positive")
+      errors.claim_amount = "Amount must be greater than 0";
+    else if (amt.reason === "percent")
+      errors.claim_amount = "Percent cannot exceed 100";
+    else
+      errors.claim_amount =
+        "Enter a number (you may use commas, ETB, or % — we save the number)";
   }
 
   if (!form.incident_date) {
@@ -168,6 +184,7 @@ export default function CompleteClaimRegistration() {
 
   const handleSave = async () => {
     const fieldErrors = validateCompleteRegistration(form);
+    const amt = parseClaimAmount(form.claim_amount);
     if (Object.keys(fieldErrors).length > 0) {
       setErrors(fieldErrors);
       toast({
@@ -197,7 +214,7 @@ export default function CompleteClaimRegistration() {
         claim_number: form.claim_number || null,
         cover_type: form.insurance_type === "Motor" ? form.cover_type : null,
         plate_number: form.plate_number || null,
-        claim_amount: parseFloat(form.claim_amount) || 0,
+        claim_amount: amt.ok ? amt.value : 0,
         incident_date: form.incident_date,
         incident_description: form.incident_description || null,
         priority: form.priority || "Medium",

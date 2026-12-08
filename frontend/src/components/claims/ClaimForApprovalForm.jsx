@@ -45,6 +45,12 @@ import {
 import { useExistingClaimCheck } from "@/hooks/useExistingClaimCheck";
 import ExistingClaimAlert from "@/components/claims/ExistingClaimAlert";
 import api from "@/api/api";
+import {
+  isValidPolicyNumber,
+  isValidPlateNumber,
+  isValidClaimNumber,
+  parseClaimAmount,
+} from "@/lib/fieldValidation";
 
 const REASON_OPTIONS = GIO_CASE_REASONS || [];
 
@@ -85,11 +91,8 @@ function validateForm(form) {
   const cn = (form.claim_number || "").trim();
   if (!cn) {
     errors.claim_number = "Claim number is required";
-  } else if (cn.length < 3 || cn.length > 40) {
-    errors.claim_number = "Claim number must be 3–40 characters";
-  } else if (!/^[A-Za-z0-9/-]+$/.test(cn)) {
-    errors.claim_number =
-      "Claim number may only contain letters, numbers, - or /";
+  } else if (!isValidClaimNumber(cn)) {
+    errors.claim_number = "Claim number: 3–40 chars; letters, numbers, - or /";
   }
 
   if (!form.claimant_name?.trim()) {
@@ -130,13 +133,29 @@ function validateForm(form) {
     }
   }
 
-  // Amount > 0
-  if (form.claim_amount === "" || form.claim_amount == null) {
-    errors.claim_amount = "Claim amount is required";
-  } else if (Number.isNaN(Number(form.claim_amount))) {
-    errors.claim_amount = "Enter a valid number";
-  } else if (Number(form.claim_amount) <= 0) {
-    errors.claim_amount = "Claim amount must be greater than 0";
+  const amt = parseClaimAmount(form.claim_amount);
+  if (!amt.ok) {
+    if (amt.reason === "required")
+      errors.claim_amount = "Claim amount is required";
+    else if (amt.reason === "positive")
+      errors.claim_amount = "Amount must be greater than 0";
+    else if (amt.reason === "percent")
+      errors.claim_amount = "Percent cannot exceed 100";
+    else
+      errors.claim_amount =
+        "Enter a number (you may use commas, ETB, or % — we save the number)";
+  }
+
+  if (form.policy_number?.trim() && !isValidPolicyNumber(form.policy_number)) {
+    errors.policy_number = "Policy may use letters, numbers, spaces, - / .";
+  }
+
+  if (form.insurance_type === "Motor") {
+    if (!(form.plate_number || "").trim()) {
+      errors.plate_number = "Plate number is required for Motor";
+    } else if (!isValidPlateNumber(form.plate_number)) {
+      errors.plate_number = "Plate may use letters, numbers, spaces, - / .";
+    }
   }
 
   if (!form.gio_case_reason) {
@@ -198,6 +217,7 @@ function validateForm(form) {
 
 function buildPayload(form) {
   const yes = (v) => v === "yes";
+  const amt = parseClaimAmount(form.claim_amount);
   return {
     claim_reference: form.claim_reference.trim(),
     claim_number: form.claim_number.trim(),
@@ -212,7 +232,7 @@ function buildPayload(form) {
         : null,
     motor_vehicle_type:
       form.insurance_type === "Motor" ? form.motor_vehicle_type || null : null,
-    claim_amount: Number(form.claim_amount) || 0,
+    claim_amount: amt.ok ? amt.value : Number(form.claim_amount) || 0,
     incident_date: form.incident_date || null,
     incident_description: form.incident_description || null,
     originating_office_type: form.originating_office_type,
@@ -833,10 +853,12 @@ export default function ClaimForApprovalForm({ user }) {
               Claim amount (ETB) <span className="text-red-500">*</span>
             </Label>
             <Input
-              type="number"
+              type="text"
+              inputMode="decimal"
               className={`h-11 ${errors.claim_amount ? "border-red-500" : ""}`}
               value={form.claim_amount}
               onChange={(e) => set("claim_amount", e.target.value)}
+              placeholder="e.g. 80000 or 50%"
             />
             <FieldError message={errors.claim_amount} />
           </div>
@@ -1283,9 +1305,11 @@ export default function ClaimForApprovalForm({ user }) {
             <div className="space-y-1">
               <Label className="text-xs">Amount</Label>
               <Input
-                type="number"
+                type="text"
+                inputMode="decimal"
                 value={form.claim_amount}
                 onChange={(e) => set("claim_amount", e.target.value)}
+                placeholder="e.g. 80000 or 50%"
               />
             </div>
             <div className="space-y-1 md:col-span-2">

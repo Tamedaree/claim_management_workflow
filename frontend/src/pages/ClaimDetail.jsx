@@ -14,8 +14,10 @@ import { Label } from "@/components/ui/label";
 import {
   Dialog,
   DialogContent,
+  DialogDescription,
   DialogHeader,
   DialogTitle,
+  DialogTrigger,
   DialogFooter,
 } from "@/components/ui/dialog";
 import { useToast } from "@/components/ui/use-toast";
@@ -30,6 +32,9 @@ import {
   Clock,
   User,
   Building2,
+  Eye,
+  Pencil,
+  Trash2,
 } from "lucide-react";
 import {
   STATUS_COLORS,
@@ -126,6 +131,286 @@ export default function ClaimDetail() {
   const [processing, setProcessing] = useState(false);
   const [activities, setActivities] = useState([]);
   const [nameByEmail, setNameByEmail] = useState({});
+  const [checklistDocuments, setChecklistDocuments] = useState([]);
+  const [checklistLoading, setChecklistLoading] = useState(false);
+  const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
+  const [deletionTarget, setDeletionTarget] = useState(null);
+  const [deletionReason, setDeletionReason] = useState("");
+  const [deletingDocument, setDeletingDocument] = useState(false);
+  const [supportingDocuments, setSupportingDocuments] = useState([]);
+  const [supportingOpen, setSupportingOpen] = useState(false);
+  const [supportingLoading, setSupportingLoading] = useState(false);
+  const [uploadingSupporting, setUploadingSupporting] = useState(false);
+  const [registrationDocuments, setRegistrationDocuments] = useState([]);
+
+  const allSupportingDocuments = [
+    ...registrationDocuments,
+    ...supportingDocuments,
+  ];
+
+  // Get logged-in user's role
+  const currentUser = JSON.parse(localStorage.getItem("user") || "null");
+  const currentRole = (user?.role || currentUser?.role || "").toLowerCase();
+
+  // Roles allowed to manage checklist documents
+  const MANAGE_DOCUMENT_ROLES = [
+    "admin",
+    "claim_manager",
+    "gio_claim_manager",
+    "director",
+    "senior_director",
+    "chief_of_gio",
+    "ceo",
+  ];
+
+  const canManageDocuments = MANAGE_DOCUMENT_ROLES.includes(currentRole);
+
+  // Open uploaded document in a new browser tab
+  const handleViewDocument = async (doc) => {
+    if (!doc.currentFile?.id) {
+      alert("No scanned document is available for this item.");
+      return;
+    }
+
+    // Open a blank tab immediately to avoid popup blocking
+    const newTab = window.open("about:blank", "_blank");
+
+    if (!newTab) {
+      alert("Please allow pop-ups to view documents.");
+      return;
+    }
+
+    try {
+      const response = await api.get(
+        `/claim-document-checklists/${id}/${doc.id}/files/${doc.currentFile.id}`,
+        { responseType: "blob" },
+      );
+
+      const contentType =
+        response.headers["content-type"] || "application/octet-stream";
+
+      const fileBlob = new Blob([response.data], {
+        type: contentType,
+      });
+
+      const fileUrl = URL.createObjectURL(fileBlob);
+
+      newTab.location.href = fileUrl;
+
+      // Release the temporary URL after the document has had time to load
+      setTimeout(() => URL.revokeObjectURL(fileUrl), 60000);
+    } catch (error) {
+      newTab.close();
+
+      console.error("Document viewing failed:", error);
+
+      alert(
+        error.response?.data?.message ||
+          "Unable to open this document. Please try again.",
+      );
+    }
+  };
+
+  // Navigate to the checklist page for editing
+  const handleEditDocument = () => {
+    window.location.assign(`/claims/${id}/document-checklist`);
+  };
+
+  const openDeleteDialog = (type, doc, file = null) => {
+    setDeletionTarget({ type, doc, file });
+    setDeletionReason("");
+    setDeleteDialogOpen(true);
+  };
+
+  const closeDeleteDialog = () => {
+    if (deletingDocument) return;
+
+    setDeleteDialogOpen(false);
+    setDeletionTarget(null);
+    setDeletionReason("");
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!deletionTarget || !deletionReason.trim()) {
+      toast({
+        title: "Reason required",
+        description: "Please provide a reason for this deletion.",
+        variant: "destructive",
+      });
+      return;
+    }
+
+    const { type, doc, file } = deletionTarget;
+
+    setDeletingDocument(true);
+
+    try {
+      if (type === "file") {
+        await api.delete(
+          `/claim-document-checklists/${id}/${doc.id}/files/${file.id}`,
+          {
+            data: {
+              remarks: deletionReason.trim(),
+            },
+          },
+        );
+      } else {
+        await api.delete(`/claim-document-checklists/${id}/${doc.id}`, {
+          data: {
+            remarks: deletionReason.trim(),
+          },
+        });
+      }
+
+      const response = await api.get(`/claim-document-checklists/${id}`);
+
+      setChecklistDocuments(response.data?.data?.documents || []);
+
+      toast({
+        title: "Deletion successful",
+        description:
+          type === "file"
+            ? "Uploaded file deleted successfully. The checklist item was preserved."
+            : "Checklist item deleted successfully.",
+      });
+
+      setDeleteDialogOpen(false);
+      setDeletionTarget(null);
+      setDeletionReason("");
+    } catch (error) {
+      console.error("Document deletion failed:", error);
+
+      toast({
+        title: "Deletion failed",
+        description:
+          error.response?.data?.message ||
+          "Unable to delete the selected document.",
+        variant: "destructive",
+      });
+    } finally {
+      setDeletingDocument(false);
+    }
+  };
+
+  const fetchSupportingDocuments = async () => {
+    setSupportingLoading(true);
+    try {
+      const res = await api.get(`/claims/${id}/supporting-documents`);
+      setSupportingDocuments(res.data?.data || []);
+    } catch {
+      toast({
+        title: "Error",
+        description: "Could not load supporting documents.",
+        variant: "destructive",
+      });
+    } finally {
+      setSupportingLoading(false);
+    }
+  };
+
+  const uploadSupportingFiles = async (e) => {
+    const files = Array.from(e.target.files || []);
+    if (!files.length) return;
+
+    const formData = new FormData();
+    files.forEach((file) => formData.append("files", file));
+
+    setUploadingSupporting(true);
+    try {
+      await api.post(`/claims/${id}/supporting-documents`, formData);
+      await fetchSupportingDocuments();
+      toast({ title: "Documents uploaded successfully" });
+    } catch (error) {
+      toast({
+        title: "Upload failed",
+        description: error.response?.data?.message || "Could not upload files.",
+        variant: "destructive",
+      });
+    } finally {
+      setUploadingSupporting(false);
+      if (e.target) e.target.value = "";
+    }
+  };
+
+  const viewSupportingFile = async (doc, download = false) => {
+    const newTab = download ? null : window.open("about:blank", "_blank");
+
+    if (!download && !newTab) {
+      toast({
+        title: "Popup blocked",
+        description: "Please allow pop-ups to view documents.",
+        variant: "destructive",
+      });
+      return;
+    }
+
+    try {
+      const response = await api.get(
+        `/claims/${id}/supporting-documents/${doc.id}/${download ? "download" : "view"}`,
+        { responseType: "blob" },
+      );
+
+      const url = URL.createObjectURL(response.data);
+
+      if (download) {
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = doc.name;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+      } else {
+        newTab.location.href = url;
+      }
+
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+    } catch {
+      newTab?.close();
+
+      toast({
+        title: "Error",
+        description: "Could not open the document.",
+        variant: "destructive",
+      });
+    }
+  };
+
+  const renameSupportingFile = async (doc) => {
+    const name = window.prompt("Enter new document name:", doc.name);
+    if (!name?.trim() || name.trim() === doc.name) return;
+
+    try {
+      await api.patch(`/claims/${id}/supporting-documents/${doc.id}`, {
+        name: name.trim(),
+      });
+      await fetchSupportingDocuments();
+      toast({ title: "Document renamed successfully" });
+    } catch (error) {
+      toast({
+        title: "Rename failed",
+        description:
+          error.response?.data?.message || "Could not rename document.",
+        variant: "destructive",
+      });
+    }
+  };
+
+  const deleteSupportingFile = async (doc) => {
+    if (!window.confirm(`Delete "${doc.name}" permanently?`)) return;
+
+    try {
+      await api.delete(`/claims/${id}/supporting-documents/${doc.id}`);
+      await fetchSupportingDocuments();
+      toast({ title: "Document deleted successfully" });
+    } catch (error) {
+      toast({
+        title: "Delete failed",
+        description:
+          error.response?.data?.message || "Could not delete document.",
+        variant: "destructive",
+      });
+    }
+  };
 
   const loadData = async () => {
     if (!id) return;
@@ -137,6 +422,23 @@ export default function ClaimDetail() {
         throw Object.assign(new Error("Claim not found"), { status: 404 });
       }
       setClaim(claimData);
+
+      try {
+        const supportingRes = await api.get(
+          `/claims/${id}/supporting-documents`,
+        );
+        setSupportingDocuments(supportingRes.data?.data || []);
+      } catch {
+        setSupportingDocuments([]);
+      }
+      setRegistrationDocuments(
+        (claimData.documents || []).map((url, index) => ({
+          id: `registration-${index}`,
+          name: url.split("/").pop() || `Document ${index + 1}`,
+          url,
+          source: "registration",
+        })),
+      );
 
       try {
         const actRes = await api.get(`/claim-activities/claim/${id}`);
@@ -172,6 +474,39 @@ export default function ClaimDetail() {
       setLoading(false);
     }
   };
+
+  const supportsChecklist = ["Motor", "Marine"].includes(claim?.insurance_type);
+
+  useEffect(() => {
+    if (!id || !supportsChecklist) return;
+
+    let cancelled = false;
+
+    const fetchChecklist = async () => {
+      try {
+        const res = await api.get(`/claim-document-checklists/${id}`);
+
+        if (!cancelled) {
+          setChecklistDocuments(res.data?.data?.documents || []);
+        }
+      } catch (error) {
+        if (!cancelled) {
+          console.error("Failed to load checklist:", error);
+          setChecklistDocuments([]);
+        }
+      } finally {
+        if (!cancelled) {
+          setChecklistLoading(false);
+        }
+      }
+    };
+
+    fetchChecklist();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [id, supportsChecklist]);
 
   const refreshClaim = async () => {
     if (!id) return;
@@ -212,6 +547,29 @@ export default function ClaimDetail() {
         }
         setClaim(claimData);
         setOwnerUser(null);
+
+        setRegistrationDocuments(
+          (claimData.documents || []).map((url, index) => ({
+            id: `registration-${index}`,
+            name: String(url).split("/").pop() || `Document ${index + 1}`,
+            url,
+            source: "registration",
+          })),
+        );
+
+        try {
+          const supportingRes = await api.get(
+            `/claims/${id}/supporting-documents`,
+          );
+
+          if (!cancelled) {
+            setSupportingDocuments(supportingRes.data?.data || []);
+          }
+        } catch {
+          if (!cancelled) {
+            setSupportingDocuments([]);
+          }
+        }
 
         try {
           const actRes = await api.get(`/claim-activities/claim/${id}`);
@@ -1043,35 +1401,456 @@ export default function ClaimDetail() {
         </Card>
       )}
 
-      {/* Documents */}
-      {claim.documents?.length > 0 && (
+      {/* Supporting Documents */}
+      {allSupportingDocuments.length > 0 && (
         <Card className="border-0 shadow-sm">
-          <CardHeader className="pb-2">
-            <CardTitle className="text-sm">
-              Supporting Documents ({claim.documents.length})
-            </CardTitle>
-          </CardHeader>
-          <CardContent>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              {claim.documents.map((doc, i) => (
-                <a
-                  key={i}
-                  href={doc}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="flex items-center gap-3 p-3 bg-muted/50 rounded-lg hover:bg-muted transition-colors"
-                >
-                  <FileText className="w-4 h-4 text-blue-600 shrink-0" />
-                  <span className="text-xs font-medium truncate">
-                    Document {i + 1}
-                  </span>
-                  <Download className="w-3.5 h-3.5 text-muted-foreground ml-auto shrink-0" />
-                </a>
-              ))}
+          <CardContent className="p-4 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <FileText className="h-6 w-6 text-blue-600" />
+              <div>
+                <p className="text-sm font-semibold">Supporting Documents</p>
+                <p className="text-xs text-muted-foreground">
+                  {allSupportingDocuments.length} uploaded document(s)
+                </p>
+              </div>
             </div>
+
+            <Dialog
+              open={supportingOpen}
+              onOpenChange={(open) => {
+                setSupportingOpen(open);
+                if (open) fetchSupportingDocuments();
+              }}
+            >
+              <DialogTrigger asChild>
+                <Button variant="outline" size="sm">
+                  <FileText className="h-4 w-4 mr-2" />
+                  View Supporting Documents
+                </Button>
+              </DialogTrigger>
+
+              <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-3xl">
+                <DialogHeader>
+                  <DialogTitle>Supporting Documents</DialogTitle>
+                  <DialogDescription>
+                    View, upload, download, rename and manage claim attachments.
+                  </DialogDescription>
+                </DialogHeader>
+
+                <div className="space-y-4">
+                  <div className="flex justify-between items-center gap-3 flex-wrap">
+                    <Badge variant="secondary">
+                      {allSupportingDocuments.length} Documents
+                    </Badge>
+
+                    <div>
+                      <input
+                        type="file"
+                        multiple
+                        id="supporting-document-upload"
+                        className="hidden"
+                        onChange={uploadSupportingFiles}
+                      />
+                      <Button asChild size="sm" disabled={uploadingSupporting}>
+                        <label
+                          htmlFor="supporting-document-upload"
+                          className="cursor-pointer"
+                        >
+                          {uploadingSupporting
+                            ? "Uploading..."
+                            : "Upload Documents"}
+                        </label>
+                      </Button>
+                    </div>
+                  </div>
+
+                  {supportingLoading ? (
+                    <p className="text-sm text-center py-8">
+                      Loading documents...
+                    </p>
+                  ) : allSupportingDocuments.length === 0 ? (
+                    <p className="text-sm text-muted-foreground text-center py-8">
+                      No supporting documents uploaded yet.
+                    </p>
+                  ) : (
+                    <div className="border rounded-lg divide-y">
+                      {allSupportingDocuments.map((doc, index) => (
+                        <div
+                          key={doc.id}
+                          className="p-3 flex flex-wrap items-center justify-between gap-3"
+                        >
+                          <div className="flex items-center gap-3 min-w-0">
+                            <FileText className="h-5 w-5 text-blue-600 shrink-0" />
+                            <div className="min-w-0">
+                              <p className="text-sm font-medium truncate">
+                                {index + 1}. {doc.name}
+                              </p>
+                              <p className="text-xs text-muted-foreground">
+                                {doc.size
+                                  ? `${(doc.size / 1024).toFixed(1)} KB`
+                                  : ""}
+                                {" · "}
+                                {doc.uploadedBy || "Unknown uploader"}
+                              </p>
+                            </div>
+                          </div>
+
+                          <div className="flex gap-1">
+                            <Button
+                              size="icon"
+                              variant="outline"
+                              title="View"
+                              onClick={() => {
+                                if (doc.source === "registration") {
+                                  window.open(
+                                    doc.url,
+                                    "_blank",
+                                    "noopener,noreferrer",
+                                  );
+                                } else {
+                                  viewSupportingFile(doc);
+                                }
+                              }}
+                            >
+                              <Eye className="h-4 w-4" />
+                            </Button>
+
+                            <Button
+                              size="icon"
+                              variant="outline"
+                              title="Download"
+                              onClick={() => {
+                                if (doc.source === "registration") {
+                                  const a = document.createElement("a");
+                                  a.href = doc.url;
+                                  a.download = doc.name;
+                                  a.click();
+                                } else {
+                                  viewSupportingFile(doc, true);
+                                }
+                              }}
+                            >
+                              <Download className="h-4 w-4" />
+                            </Button>
+
+                            {canManageDocuments && (
+                              <>
+                                <Button
+                                  size="icon"
+                                  variant="outline"
+                                  title="Rename"
+                                  onClick={() => renameSupportingFile(doc)}
+                                >
+                                  <Pencil className="h-4 w-4" />
+                                </Button>
+
+                                <Button
+                                  size="icon"
+                                  variant="destructive"
+                                  title="Delete"
+                                  onClick={() => deleteSupportingFile(doc)}
+                                >
+                                  <Trash2 className="h-4 w-4" />
+                                </Button>
+                              </>
+                            )}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </DialogContent>
+            </Dialog>
           </CardContent>
         </Card>
       )}
+
+      {/* Received Claim Documents - Compact View */}
+      {["Motor", "Marine"].includes(claim.insurance_type) && (
+        <Card className="border shadow-sm">
+          <CardContent className="flex flex-col gap-4 p-5 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex items-center gap-3">
+              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-blue-100 text-blue-700">
+                <FileText className="h-5 w-5" />
+              </div>
+
+              <div>
+                <h3 className="text-sm font-semibold">Documents Received</h3>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  View documents received for this claim
+                </p>
+              </div>
+            </div>
+
+            {(() => {
+              const receivedDocuments = checklistDocuments
+                .filter((doc) => doc.status === "Received" && !doc.is_deleted)
+                .map((doc) => {
+                  const versions = (doc.versions || []).filter(
+                    (file) => !file.is_deleted,
+                  );
+
+                  const currentFile =
+                    versions.find((file) => file.is_current === true) ||
+                    versions[0] ||
+                    null;
+
+                  return { ...doc, currentFile };
+                })
+                .sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0));
+
+              return (
+                <div className="flex items-center gap-3">
+                  <Badge variant="secondary" className="rounded-full px-3 py-1">
+                    {receivedDocuments.length} Received
+                  </Badge>
+
+                  <Dialog>
+                    <DialogTrigger asChild>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="gap-2"
+                        disabled={
+                          checklistLoading || receivedDocuments.length === 0
+                        }
+                      >
+                        <FileText className="h-4 w-4" />
+                        View Documents
+                      </Button>
+                    </DialogTrigger>
+
+                    <DialogContent className="max-h-[85vh] overflow-hidden sm:max-w-2xl">
+                      <DialogHeader>
+                        <DialogTitle className="flex items-center gap-2">
+                          <FileText className="h-5 w-5 text-blue-600" />
+                          Received Claim Documents
+                        </DialogTitle>
+
+                        <DialogDescription>
+                          List of documents received for this{" "}
+                          {claim.insurance_type} claim.
+                        </DialogDescription>
+                      </DialogHeader>
+
+                      <div className="max-h-[60vh] space-y-3 overflow-y-auto pr-2">
+                        {receivedDocuments.map((doc, index) => (
+                          <div
+                            key={doc.id}
+                            className="flex flex-col gap-3 rounded-xl border bg-card p-4 transition-colors hover:border-blue-300 sm:flex-row sm:items-center sm:justify-between"
+                          >
+                            {/* Document information */}
+                            <div className="flex min-w-0 items-start gap-3">
+                              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-blue-50 text-blue-700">
+                                <FileText className="h-5 w-5" />
+                              </div>
+
+                              <div className="min-w-0 flex-1">
+                                <p className="text-sm font-semibold">
+                                  {index + 1}. {doc.document_name}
+                                </p>
+
+                                {doc.currentFile ? (
+                                  <p className="mt-1 break-all text-xs text-muted-foreground">
+                                    {doc.currentFile.original_filename ||
+                                      doc.currentFile.file_name ||
+                                      doc.currentFile.filename ||
+                                      "Uploaded document"}
+                                  </p>
+                                ) : (
+                                  <p className="mt-1 text-xs text-muted-foreground">
+                                    Physical document received — no scanned copy
+                                    uploaded
+                                  </p>
+                                )}
+
+                                {doc.received_at && (
+                                  <p className="mt-1 text-xs text-muted-foreground">
+                                    Received:{" "}
+                                    {new Date(
+                                      doc.received_at,
+                                    ).toLocaleDateString()}
+                                  </p>
+                                )}
+
+                                <div className="mt-2">
+                                  <Badge className="border border-green-200 bg-green-50 text-green-700 hover:bg-green-50">
+                                    Received
+                                  </Badge>
+                                </div>
+                              </div>
+                            </div>
+
+                            {/* Document actions */}
+                            <div className="flex shrink-0 flex-wrap items-center gap-2">
+                              {/* View - all roles */}
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                className="gap-2"
+                                disabled={!doc.currentFile}
+                                onClick={() => handleViewDocument(doc)}
+                              >
+                                <Eye className="h-4 w-4" />
+                                View
+                              </Button>
+
+                              {canManageDocuments && (
+                                <>
+                                  <Button
+                                    size="sm"
+                                    variant="outline"
+                                    className="gap-2"
+                                    onClick={handleEditDocument}
+                                  >
+                                    <Pencil className="h-4 w-4" />
+                                    Edit
+                                  </Button>
+
+                                  {doc.currentFile && (
+                                    <Button
+                                      size="sm"
+                                      variant="outline"
+                                      className="gap-2 border-orange-300 text-orange-700 hover:bg-orange-50"
+                                      onClick={() =>
+                                        openDeleteDialog(
+                                          "file",
+                                          doc,
+                                          doc.currentFile,
+                                        )
+                                      }
+                                    >
+                                      <XCircle className="h-4 w-4" />
+                                      Delete File
+                                    </Button>
+                                  )}
+
+                                  <Button
+                                    size="sm"
+                                    variant="destructive"
+                                    className="gap-2"
+                                    onClick={() =>
+                                      openDeleteDialog("item", doc)
+                                    }
+                                  >
+                                    <Trash2 className="h-4 w-4" />
+                                    Delete Item
+                                  </Button>
+                                </>
+                              )}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+
+                      <DialogFooter>
+                        <p className="mr-auto text-xs text-muted-foreground">
+                          Total: {receivedDocuments.length} document(s)
+                        </p>
+                      </DialogFooter>
+                    </DialogContent>
+                  </Dialog>
+                </div>
+              );
+            })()}
+          </CardContent>
+        </Card>
+      )}
+
+      {/* Document Deletion Confirmation */}
+      <Dialog
+        open={deleteDialogOpen}
+        onOpenChange={(open) => {
+          if (!open) closeDeleteDialog();
+        }}
+      >
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <Trash2 className="h-5 w-5 text-red-600" />
+
+              {deletionTarget?.type === "file"
+                ? "Delete Uploaded File"
+                : "Delete Checklist Item"}
+            </DialogTitle>
+
+            <DialogDescription>
+              {deletionTarget?.type === "file"
+                ? "You are deleting an uploaded file. The checklist item and its received status will remain."
+                : "You are deleting the entire checklist item. It will no longer appear in the active checklist."}
+            </DialogDescription>
+          </DialogHeader>
+
+          {deletionTarget && (
+            <div className="space-y-4">
+              <div className="rounded-lg border bg-muted/40 p-3 space-y-1">
+                <p className="text-xs text-muted-foreground">Document</p>
+
+                <p className="text-sm font-semibold">
+                  {deletionTarget.doc.document_name}
+                </p>
+
+                {deletionTarget.type === "file" && (
+                  <>
+                    <p className="text-xs text-muted-foreground pt-2">
+                      Uploaded file
+                    </p>
+
+                    <p className="text-sm break-all">
+                      {deletionTarget.file?.original_filename}
+                    </p>
+
+                    <p className="text-xs text-muted-foreground">
+                      Version {deletionTarget.file?.version_number}
+                    </p>
+                  </>
+                )}
+              </div>
+
+              <div className="space-y-2">
+                <Label>
+                  Reason for deletion <span className="text-red-600">*</span>
+                </Label>
+
+                <Textarea
+                  value={deletionReason}
+                  onChange={(e) => setDeletionReason(e.target.value)}
+                  placeholder="Explain why this document is being deleted..."
+                  rows={3}
+                  disabled={deletingDocument}
+                />
+              </div>
+
+              <div className="rounded-lg border border-amber-200 bg-amber-50 p-3">
+                <p className="text-xs text-amber-800">
+                  This action is recorded in the audit history. The file or
+                  checklist item will be soft-deleted; historical records will
+                  be preserved.
+                </p>
+              </div>
+            </div>
+          )}
+
+          <DialogFooter>
+            <Button
+              variant="outline"
+              onClick={closeDeleteDialog}
+              disabled={deletingDocument}
+            >
+              Cancel
+            </Button>
+
+            <Button
+              variant="destructive"
+              onClick={handleConfirmDelete}
+              disabled={deletingDocument || !deletionReason.trim()}
+            >
+              {deletingDocument ? "Deleting..." : "Confirm Delete"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       {/* Workflow Owner Info */}
       {(ownerDisplay.name || ownerDisplay.department || ownerDisplay.stage) && (

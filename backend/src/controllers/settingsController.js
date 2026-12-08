@@ -52,6 +52,73 @@ export const updateSettings = async (req, res, next) => {
       }
     }
 
+    // Document upload settings
+    if (data.doc_upload_enabled != null) {
+      if (typeof data.doc_upload_enabled !== "boolean") {
+        throw new ApiError(
+          400,
+          "Document upload enabled must be true or false",
+        );
+      }
+    }
+
+    if (data.doc_max_upload_mb != null) {
+      const n = Number(data.doc_max_upload_mb);
+
+      if (!Number.isInteger(n) || n < 1 || n > 100) {
+        throw new ApiError(
+          400,
+          "Maximum upload size must be between 1 and 100 MB",
+        );
+      }
+
+      data.doc_max_upload_mb = n;
+    }
+
+    if (data.doc_max_files_per_submission != null) {
+      const n = Number(data.doc_max_files_per_submission);
+
+      if (!Number.isInteger(n) || n < 1 || n > 50) {
+        throw new ApiError(400, "Maximum files must be between 1 and 50");
+      }
+
+      data.doc_max_files_per_submission = n;
+    }
+
+    if (data.doc_allowed_types != null) {
+      const allowedTypes = [
+        "pdf",
+        "doc",
+        "docx",
+        "xls",
+        "xlsx",
+        "jpg",
+        "jpeg",
+        "png",
+        "txt",
+      ];
+
+      if (
+        !Array.isArray(data.doc_allowed_types) ||
+        data.doc_allowed_types.length === 0 ||
+        data.doc_allowed_types.some(
+          (type) =>
+            typeof type !== "string" ||
+            !allowedTypes.includes(type.toLowerCase().replace(/^\./, "")),
+        )
+      ) {
+        throw new ApiError(400, "Invalid document file extensions");
+      }
+
+      data.doc_allowed_types = [
+        ...new Set(
+          data.doc_allowed_types.map((type) =>
+            type.toLowerCase().replace(/^\./, ""),
+          ),
+        ),
+      ];
+    }
+
     const updated = await prisma.systemSettings.upsert({
       where: { key: "singleton" },
       update: {

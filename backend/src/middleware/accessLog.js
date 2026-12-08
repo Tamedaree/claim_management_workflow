@@ -72,12 +72,26 @@ function accessLog(req, res, next) {
 
   res.on("finish", () => {
     const ctx = getAuditContext();
+    const action = classifyAction(req, res.statusCode);
+
+    // Capture the email entered on the login form.
+    // This is an attempted identity, not proof of authentication.
+    const loginEmail =
+      typeof req.body?.email === "string"
+        ? req.body.email.trim().toLowerCase()
+        : null;
+
+    const actorEmail =
+      action === "LOGIN_FAILED" || action === "LOGIN_SUCCESS"
+        ? loginEmail
+        : (req.user?.email ?? null);
 
     prisma.accessLog
       .create({
         data: {
           requestId: ctx.requestId ?? null,
           actorId: req.user?.id ?? ctx.userId ?? null,
+          actorEmail,
           actorRole: req.user?.role ?? ctx.userRole ?? null,
           method: req.method,
           path: req.route?.path
@@ -88,7 +102,7 @@ function accessLog(req, res, next) {
           userAgent: ctx.userAgent ?? req.get("user-agent") ?? null,
           durationMs: ctx.startTime ? Date.now() - ctx.startTime : null,
           claimId: extractClaimId(req),
-          action: classifyAction(req, res.statusCode),
+          action,
         },
       })
       .catch((err) => console.error("[accessLog] failed:", err));

@@ -37,6 +37,7 @@ import {
   Flag,
   Wrench,
   RotateCcw,
+  MessageSquare,
 } from "lucide-react";
 import {
   ACTIVITY_STATUS_COLORS,
@@ -325,6 +326,21 @@ function pickClaimAmountFromStageData(data = {}) {
   return null;
 }
 
+const getDelayDays = (activity) => {
+  if (!activity?.delay_reason_at) return null;
+
+  const start = new Date(activity.delay_reason_at);
+  const end = activity.completed_at
+    ? new Date(activity.completed_at)
+    : new Date();
+
+  if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) {
+    return null;
+  }
+
+  return Math.max(0, Math.floor((end.getTime() - start.getTime()) / 86400000));
+};
+
 export default function WorkflowTimeline({ claim, user, onActivityUpdated }) {
   const { toast } = useToast();
   const [stages, setStages] = useState([]);
@@ -354,6 +370,87 @@ export default function WorkflowTimeline({ claim, user, onActivityUpdated }) {
   const [editInfoModal, setEditInfoModal] = useState(null); // { stage, activity }
   const [editStageData, setEditStageData] = useState({});
   const [editSaving, setEditSaving] = useState(false);
+
+  const [delayReasonOpen, setDelayReasonOpen] = useState(false);
+  const [delayReasonActivity, setDelayReasonActivity] = useState(null);
+  const [delayReasonText, setDelayReasonText] = useState("");
+  const [delayReasonSaving, setDelayReasonSaving] = useState(false);
+
+  const openDelayReason = (activity) => {
+    if (!activity?.id) {
+      toast({
+        title: "Activity not found",
+        description: "This stage does not have an activity record yet.",
+        variant: "destructive",
+      });
+      return;
+    }
+
+    setDelayReasonActivity(activity);
+    setDelayReasonText("");
+    setDelayReasonOpen(true);
+  };
+
+  const handleSaveDelayReason = async () => {
+    if (!delayReasonActivity?.id) {
+      toast({
+        title: "Error",
+        description: "Activity record not found.",
+        variant: "destructive",
+      });
+      return;
+    }
+
+    if (!delayReasonText.trim()) {
+      toast({
+        title: "Validation Error",
+        description: "Please enter a delay reason.",
+        variant: "destructive",
+      });
+      return;
+    }
+
+    try {
+      setDelayReasonSaving(true);
+
+      await api.patch(
+        `/claim-activities/${delayReasonActivity.id}/delay-reason`,
+        {
+          delayReason: delayReasonText.trim(),
+        },
+      );
+
+      toast({
+        title: "Success",
+        description: "Delay reason saved successfully.",
+      });
+
+      setDelayReasonOpen(false);
+      setDelayReasonActivity(null);
+      setDelayReasonText("");
+
+      // Refresh workflow activities
+      if (typeof loadData === "function") {
+        await loadData();
+      }
+
+      if (typeof onActivityUpdated === "function") {
+        await onActivityUpdated();
+      }
+    } catch (error) {
+      console.error("Save delay reason error:", error);
+
+      toast({
+        title: "Error",
+        description:
+          error.response?.data?.message ||
+          "Failed to save delay reason. Please try again.",
+        variant: "destructive",
+      });
+    } finally {
+      setDelayReasonSaving(false);
+    }
+  };
 
   const isTerminal =
     claim?.status === "Rejected" ||
@@ -1876,6 +1973,21 @@ export default function WorkflowTimeline({ claim, user, onActivityUpdated }) {
                                     Return
                                   </Button>
                                 )}
+                                <Button
+                                  size="sm"
+                                  variant="ghost"
+                                  className={`h-7 px-2 text-xs ${
+                                    activity?.delay_reason
+                                      ? "text-red-700 hover:text-red-800"
+                                      : "text-blue-700 hover:text-blue-800"
+                                  }`}
+                                  onClick={() => openDelayReason(activity)}
+                                >
+                                  <MessageSquare className="w-3 h-3 mr-1" />
+                                  {activity?.delay_reason
+                                    ? "View Delay Reason"
+                                    : "Delay Reason"}
+                                </Button>
                               </>
                             ) : (
                               <span className="flex items-center gap-1 text-[10px] text-muted-foreground">
@@ -2004,11 +2116,27 @@ export default function WorkflowTimeline({ claim, user, onActivityUpdated }) {
                         />
                       )}
 
-                      {activity?.comments && (
-                        <p className="text-xs text-muted-foreground mt-1 italic">
-                          &quot;{activity.comments}&quot;
-                        </p>
-                      )}
+                      <div className="flex items-start justify-between gap-3 mt-1">
+                        <div className="min-w-0 flex-1">
+                          {activity?.comments && (
+                            <p className="text-xs text-muted-foreground italic">
+                              &quot;{activity.comments}&quot;
+                            </p>
+                          )}
+                        </div>
+
+                        {activity?.delay_reason && (
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            className="h-7 px-2 text-xs text-red-700 hover:text-red-800 shrink-0"
+                            onClick={() => openDelayReason(activity)}
+                          >
+                            <MessageSquare className="w-3 h-3 mr-1" />
+                            View Delay Reason
+                          </Button>
+                        )}
+                      </div>
 
                       {claim.insurance_type === "Motor" &&
                         isGarageSelectionStage(stage.stage_name) &&
@@ -2434,6 +2562,104 @@ export default function WorkflowTimeline({ claim, user, onActivityUpdated }) {
             <Button onClick={handleSaveStageEdit} disabled={editSaving}>
               {editSaving ? "Saving..." : "Save stage data"}
             </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog
+        open={delayReasonOpen}
+        onOpenChange={(open) => {
+          setDelayReasonOpen(open);
+          if (!open) {
+            setDelayReasonActivity(null);
+            setDelayReasonText("");
+          }
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle className="text-red-700">
+              {delayReasonActivity?.delay_reason
+                ? "Delay Reason Details"
+                : "Enter Delay Reason"}
+            </DialogTitle>
+          </DialogHeader>
+
+          {delayReasonActivity && (
+            <div className="space-y-4">
+              <div className="rounded-lg bg-muted p-3">
+                <p className="text-xs text-muted-foreground">Workflow Stage</p>
+                <p className="text-sm font-semibold">
+                  {delayReasonActivity.stage_name?.replace(/_/g, " ")}
+                </p>
+              </div>
+
+              {delayReasonActivity.delay_reason ? (
+                <div className="rounded-lg border border-red-200 bg-red-50 p-4 space-y-2">
+                  <p className="text-sm font-semibold text-red-700">
+                    Delay Reason
+                  </p>
+                  <p className="text-sm text-red-700 whitespace-pre-wrap break-words">
+                    {delayReasonActivity.delay_reason}
+                  </p>
+
+                  <div className="border-t border-red-200 pt-3">
+                    <p className="text-sm font-bold text-red-700">
+                      Delay Duration
+                    </p>
+                    <p className="text-lg font-bold text-red-700">
+                      {getDelayDays(delayReasonActivity)}{" "}
+                      {getDelayDays(delayReasonActivity) === 1 ? "day" : "days"}
+                    </p>
+                    <p className="text-xs text-red-600">
+                      {delayReasonActivity.completed_at
+                        ? "Stage Completed"
+                        : "Delay Ongoing"}
+                    </p>
+                  </div>
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  <Label>Delay Reason</Label>
+                  <Textarea
+                    placeholder="Explain why this workflow stage is delayed..."
+                    value={delayReasonText}
+                    onChange={(e) => setDelayReasonText(e.target.value)}
+                    rows={5}
+                  />
+                </div>
+              )}
+
+              {delayReasonActivity.delay_reason_by_name && (
+                <p className="text-xs text-muted-foreground">
+                  Recorded by: {delayReasonActivity.delay_reason_by_name}
+                </p>
+              )}
+
+              {delayReasonActivity.delay_reason_at && (
+                <p className="text-xs text-muted-foreground">
+                  Recorded on:{" "}
+                  {new Date(
+                    delayReasonActivity.delay_reason_at,
+                  ).toLocaleString()}
+                </p>
+              )}
+            </div>
+          )}
+
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setDelayReasonOpen(false)}>
+              Close
+            </Button>
+
+            {delayReasonActivity && !delayReasonActivity.delay_reason && (
+              <Button
+                disabled={!delayReasonText.trim() || delayReasonSaving}
+                onClick={handleSaveDelayReason}
+              >
+                {delayReasonSaving ? "Saving..." : "Save Delay Reason"}
+              </Button>
+            )}
           </DialogFooter>
         </DialogContent>
       </Dialog>

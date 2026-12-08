@@ -246,7 +246,7 @@ export async function getAccessLogs(req, res) {
       return {
         ...log,
         actorName,
-        actorEmail: user?.email || null,
+        actorEmail: log.actorEmail || user?.email || null,
         ip: normalizeIp(log.ip),
       };
     });

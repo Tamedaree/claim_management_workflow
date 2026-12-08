@@ -29,6 +29,9 @@ import {
 } from "@/lib/claimRegistration";
 import { useExistingClaimCheck } from "@/hooks/useExistingClaimCheck";
 import ExistingClaimAlert from "@/components/claims/ExistingClaimAlert";
+import {
+  isValidPlateNumber,
+} from "@/lib/fieldValidation";
 
 const fieldClass = "space-y-1.5";
 const labelClass = "text-xs font-medium text-muted-foreground";
@@ -78,6 +81,8 @@ function validateNotificationForm(form) {
   if (form.insurance_type === "Motor") {
     if (!(form.plate_number || "").trim()) {
       errors.plate_number = "Plate number is required for Motor";
+    } else if (!isValidPlateNumber(form.plate_number)) {
+      errors.plate_number = "Plate may use letters, numbers, spaces, - / .";
     }
   }
 

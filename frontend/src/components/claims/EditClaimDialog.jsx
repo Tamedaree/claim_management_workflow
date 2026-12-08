@@ -28,6 +28,12 @@ import {
   officeListForType,
 } from "@/lib/roleConfig";
 
+import {
+  isValidPolicyNumber,
+  isValidPlateNumber,
+  parseClaimAmount,
+} from "@/lib/fieldValidation";
+
 /**
  * @typedef {Object} EditableClaim
  * @property {string} id
@@ -144,7 +150,8 @@ function EditClaimForm({ claim, onOpenChange, onSaved }) {
       !form.claim_reference ||
       !form.claimant_name ||
       !form.insurance_type ||
-      !form.claim_amount ||
+      form.claim_amount === "" ||
+      form.claim_amount == null ||
       !form.incident_date
     ) {
       toast({
@@ -155,19 +162,84 @@ function EditClaimForm({ claim, onOpenChange, onSaved }) {
       return;
     }
 
+    if (
+      form.policy_number?.trim() &&
+      !isValidPolicyNumber(form.policy_number)
+    ) {
+      toast({
+        title: "Invalid policy number",
+        description: "Policy may use letters, numbers, spaces, - / .",
+        variant: "destructive",
+      });
+      return;
+    }
+
+    if (form.insurance_type === "Motor") {
+      if (!(form.plate_number || "").trim()) {
+        toast({
+          title: "Missing plate number",
+          description: "Plate number is required for Motor.",
+          variant: "destructive",
+        });
+        return;
+      }
+      if (!isValidPlateNumber(form.plate_number)) {
+        toast({
+          title: "Invalid plate number",
+          description: "Plate may use letters, numbers, spaces, - / .",
+          variant: "destructive",
+        });
+        return;
+      }
+    } else if (
+      form.plate_number?.trim() &&
+      !isValidPlateNumber(form.plate_number)
+    ) {
+      toast({
+        title: "Invalid plate number",
+        description: "Plate may use letters, numbers, spaces, - / .",
+        variant: "destructive",
+      });
+      return;
+    }
+
+    const amt = parseClaimAmount(form.claim_amount);
+    if (!amt.ok) {
+      toast({
+        title: "Invalid amount",
+        description:
+          amt.reason === "positive"
+            ? "Amount must be greater than 0"
+            : amt.reason === "percent"
+              ? "Percent cannot exceed 100"
+              : "Enter a number (commas, ETB, or % allowed — we save the number)",
+        variant: "destructive",
+      });
+      return;
+    }
+
+    let finalAmt = null;
+    if (
+      form.final_approval_amount !== "" &&
+      form.final_approval_amount != null
+    ) {
+      const fa = parseClaimAmount(form.final_approval_amount);
+      if (!fa.ok) {
+        toast({
+          title: "Invalid final approval amount",
+          description: "Enter a valid number.",
+          variant: "destructive",
+        });
+        return;
+      }
+      finalAmt = fa.value;
+    }
+
+    // If final approval is set, claim_amount becomes that value
+    const amountToSave = finalAmt != null ? finalAmt : amt.value;
+
     setSaving(true);
     try {
-      const finalAmt =
-        form.final_approval_amount !== "" &&
-        form.final_approval_amount != null &&
-        !Number.isNaN(Number(form.final_approval_amount))
-          ? parseFloat(String(form.final_approval_amount))
-          : null;
-
-      // If final approval is set, claim_amount becomes that value
-      const amountToSave =
-        finalAmt != null ? finalAmt : parseFloat(String(form.claim_amount));
-
       await api.put(`/claims/${claim.id}`, {
         claim_reference: form.claim_reference,
         policy_number: form.policy_number || null,

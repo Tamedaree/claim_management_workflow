@@ -32,32 +32,32 @@ export const REGISTRATION_TYPES = [
 ];
 
 export async function uploadFiles(files, toast) {
-  const uploaded = [];
+  if (!files?.length) return [];
 
-  for (const file of files) {
-    try {
-      const formData = new FormData();
-      formData.append("file", file);
+  try {
+    const formData = new FormData();
 
-      const res = await api.post("/uploads", formData, {
-        headers: { "Content-Type": "multipart/form-data" },
-      });
+    files.forEach((file) => {
+      formData.append("files", file);
+    });
 
-      const fileUrl =
-        res.data?.file_url || res.data?.url || res.data?.data?.url;
-      if (fileUrl) {
-        uploaded.push({ name: file.name, url: fileUrl });
-      }
-    } catch {
-      toast?.({
-        title: "Upload failed",
-        description: `Could not upload ${file.name}`,
-        variant: "destructive",
-      });
-    }
+    const res = await api.post("/uploads", formData);
+
+    return res.data?.files || [];
+  } catch (error) {
+    console.error("Document upload error:", error.response?.data || error);
+
+    toast?.({
+      title: "Upload failed",
+      description:
+        error.response?.data?.message ||
+        error.message ||
+        "Could not upload documents.",
+      variant: "destructive",
+    });
+
+    return [];
   }
-
-  return uploaded;
 }
 
 export async function fetchExistingClaimants(workflowType = "Claim_Division") {

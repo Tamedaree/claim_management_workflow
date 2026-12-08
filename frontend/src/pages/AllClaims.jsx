@@ -208,6 +208,7 @@ export default function AllClaims() {
   const [deleteClaim, setDeleteClaim] = useState(null);
   const [deleting, setDeleting] = useState(false);
   const [page, setPage] = useState(1);
+  const [pageInput, setPageInput] = useState("1");
   const [sortKey, setSortKey] = useState("createdAt");
   const [sortDir, setSortDir] = useState("desc");
   const [rejectClaim, setRejectClaim] = useState(null);
@@ -225,6 +226,7 @@ export default function AllClaims() {
       setSortDir("asc");
     }
     setPage(1);
+    setPageInput("1");
   };
 
   const scope = useMemo(() => resolveScope(user?.role), [user?.role]);
@@ -245,13 +247,14 @@ export default function AllClaims() {
   const loadClaims = async () => {
     setLoading(true);
     try {
-      const q =
-        scope === "GIO_Approval"
-          ? "?workflow_type=GIO_Approval"
-          : scope === "Claim_Division"
-            ? "?workflow_type=Claim_Division"
-            : "";
-      const res = await api.get(`/claims${q}`);
+      const params = new URLSearchParams();
+      if (scope === "GIO_Approval") params.set("workflow_type", "GIO_Approval");
+      if (scope === "Claim_Division")
+        params.set("workflow_type", "Claim_Division");
+      params.set("limit", "all");
+
+      const qs = params.toString();
+      const res = await api.get(`/claims${qs ? `?${qs}` : ""}`);
       let data = res.data.data || [];
       if (scope === "GIO_Approval") {
         data = data.filter((c) => c.workflow_type === "GIO_Approval");
@@ -277,13 +280,15 @@ export default function AllClaims() {
     (async () => {
       setLoading(true);
       try {
-        const q =
-          scope === "GIO_Approval"
-            ? "?workflow_type=GIO_Approval"
-            : scope === "Claim_Division"
-              ? "?workflow_type=Claim_Division"
-              : "";
-        const res = await api.get(`/claims${q}`);
+        const params = new URLSearchParams();
+        if (scope === "GIO_Approval")
+          params.set("workflow_type", "GIO_Approval");
+        if (scope === "Claim_Division")
+          params.set("workflow_type", "Claim_Division");
+        params.set("limit", "all");
+
+        const qs = params.toString();
+        const res = await api.get(`/claims${qs ? `?${qs}` : ""}`);
         if (cancelled) return;
         let data = res.data.data || [];
         if (scope === "GIO_Approval") {
@@ -405,6 +410,24 @@ export default function AllClaims() {
   const pageRows = sorted.slice(startIdx, startIdx + PAGE_SIZE);
   const showingFrom = sorted.length === 0 ? 0 : startIdx + 1;
   const showingTo = Math.min(startIdx + PAGE_SIZE, sorted.length);
+
+  const setPageSafe = (next) => {
+    const n = Math.max(1, Number(next) || 1);
+    const clamped = Math.min(n, totalPages);
+    setPage(clamped);
+    setPageInput(String(clamped));
+  };
+
+  const goToPage = () => {
+    const n = parseInt(String(pageInput).trim(), 10);
+    if (Number.isNaN(n)) {
+      setPageInput(String(safePage));
+      return;
+    }
+    const clamped = Math.min(Math.max(1, n), totalPages);
+    setPage(clamped);
+    setPageInput(String(clamped));
+  };
 
   const cdCount = sorted.filter(
     (c) => c.workflow_type !== "GIO_Approval",
@@ -613,6 +636,7 @@ export default function AllClaims() {
             onChange={(e) => {
               setSearch(e.target.value);
               setPage(1);
+              setPageInput("1");
             }}
           />
         </div>
@@ -622,6 +646,7 @@ export default function AllClaims() {
           onValueChange={(v) => {
             setStatusFilter(v);
             setPage(1);
+            setPageInput("1");
           }}
         >
           <SelectTrigger className="w-56">
@@ -646,6 +671,7 @@ export default function AllClaims() {
           onValueChange={(v) => {
             setTypeFilter(v);
             setPage(1);
+            setPageInput("1");
           }}
         >
           <SelectTrigger className="w-44">
@@ -667,6 +693,7 @@ export default function AllClaims() {
             onValueChange={(v) => {
               setReasonFilter(v);
               setPage(1);
+              setPageInput("1");
             }}
           ></Select>
         )}
@@ -1006,28 +1033,54 @@ export default function AllClaims() {
             <p className="text-xs text-muted-foreground">
               Showing {showingFrom}–{showingTo} of {sorted.length} claims
             </p>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 flex-wrap justify-center">
               <Button
                 type="button"
                 variant="outline"
                 size="sm"
                 className="h-8 gap-1"
                 disabled={safePage <= 1}
-                onClick={() => setPage((p) => Math.max(1, p - 1))}
+                onClick={() => setPageSafe(safePage - 1)}
               >
                 <ChevronLeft className="w-4 h-4" />
                 Prev
               </Button>
-              <span className="text-xs text-muted-foreground tabular-nums px-1">
-                Page {safePage} of {totalPages}
+
+              <span className="text-xs text-muted-foreground whitespace-nowrap">
+                Page
               </span>
+              <Input
+                type="number"
+                min={1}
+                max={totalPages}
+                value={pageInput}
+                onChange={(e) => setPageInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") goToPage();
+                }}
+                onBlur={goToPage}
+                className="h-8 w-16 text-center text-xs tabular-nums px-1"
+              />
+              <span className="text-xs text-muted-foreground whitespace-nowrap">
+                of {totalPages}
+              </span>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-8"
+                onClick={goToPage}
+              >
+                Go
+              </Button>
+
               <Button
                 type="button"
                 variant="outline"
                 size="sm"
                 className="h-8 gap-1"
                 disabled={safePage >= totalPages}
-                onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                onClick={() => setPageSafe(safePage + 1)}
               >
                 Next
                 <ChevronRight className="w-4 h-4" />

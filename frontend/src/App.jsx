@@ -40,6 +40,9 @@ import WorkflowConfig from "@/pages/WorkflowConfig";
 import GarageTracking from "@/pages/GarageTracking";
 import ClaimSearch from "@/pages/ClaimSearch";
 
+//Documents
+import ClaimDocumentChecklist from "@/pages/ClaimDocumentChecklist";
+
 //claims
 import CompleteClaimRegistration from "@/components/claims/CompleteClaimRegistration";
 
@@ -95,6 +98,10 @@ const AuthenticatedApp = () => {
           <Route
             path="/claims/:id/complete-registration"
             element={<CompleteClaimRegistration />}
+          />
+          <Route
+            path="/claims/:id/document-checklist"
+            element={<ClaimDocumentChecklist />}
           />
           <Route path="/claims/:id" element={<ClaimDetail />} />
           <Route path="/claims" element={<MyClaims />} />
