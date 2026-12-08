@@ -162,10 +162,11 @@ export default function ApproverDashboard() {
       try {
         const q =
           scope === "GIO_Approval"
-            ? "?workflow_type=GIO_Approval"
+            ? "?workflow_type=GIO_Approval&limit=all"
             : scope === "Claim_Division"
-              ? "?workflow_type=Claim_Division"
-              : "";
+              ? "?workflow_type=Claim_Division&limit=all"
+              : "?limit=all";
+
         const res = await api.get(`/claims${q}`);
         if (cancelled) return;
         let data = res.data.data || [];
@@ -188,7 +189,7 @@ export default function ApproverDashboard() {
     };
   }, [scope]);
 
-    const claimsVisible = useMemo(
+  const claimsVisible = useMemo(
     () => dedupeClosedWhenActiveExists(claims),
     [claims],
   );

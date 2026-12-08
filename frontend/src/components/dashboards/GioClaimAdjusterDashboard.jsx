@@ -1,4 +1,4 @@
-import { useState, useEffect,useMemo } from "react";
+import { useState, useEffect, useMemo } from "react";
 import { useOutletContext, Link } from "react-router-dom";
 import api from "@/api/api";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -64,7 +64,7 @@ export default function GioClaimAdjusterDashboard() {
   const [deleting, setDeleting] = useState(false);
 
   const fetchClaims = async () => {
-    const res = await api.get("/claims?workflow_type=GIO_Approval");
+    const res = await api.get("/claims?workflow_type=GIO_Approval&limit=all");
     return res.data.data || [];
   };
 

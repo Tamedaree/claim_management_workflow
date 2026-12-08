@@ -66,7 +66,7 @@ export default function ClaimAdjusterDashboard() {
   const [editClaim, setEditClaim] = useState(null);
 
   const fetchClaims = async () => {
-    const res = await api.get("/claims?workflow_type=Claim_Division");
+    const res = await api.get("/claims?workflow_type=Claim_Division&limit=all");
     return (res.data.data || []).filter(
       (c) => c.workflow_type !== "GIO_Approval" && !c.is_deleted,
     );

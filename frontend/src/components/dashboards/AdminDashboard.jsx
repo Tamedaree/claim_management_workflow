@@ -80,7 +80,7 @@ export default function AdminDashboard() {
           failedLoginsRes,
           recentActivityRes,
         ] = await Promise.all([
-          api.get("/claims"),
+          api.get("/claims?limit=all"),
           api.get("/users"),
           api.get("/staff"),
           api.get("/workflow-stages?is_active=true"),

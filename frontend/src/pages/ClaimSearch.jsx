@@ -123,7 +123,7 @@ export default function ClaimSearch() {
     (async () => {
       setLoading(true);
       try {
-        const res = await api.get("/claims");
+        const res = await api.get("/claims?limit=all");
         if (!cancelled) setClaims(res.data.data || []);
       } catch {
         // silent

@@ -70,7 +70,7 @@ export default function SecretaryDashboard() {
       setLoading(true);
       try {
         const [claimsRes, usersRes] = await Promise.all([
-          api.get("/claims"),
+          api.get("/claims?limit=all"),
           api.get("/users").catch(() => ({ data: { data: [] } })),
         ]);
         if (cancelled) return;

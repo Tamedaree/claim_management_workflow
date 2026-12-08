@@ -74,7 +74,7 @@ export default function PrincipalClaimOfficerDashboard() {
       setLoading(true);
       try {
         const [claimsRes, usersRes] = await Promise.all([
-          api.get("/claims?workflow_type=Claim_Division"),
+          api.get("/claims?workflow_type=Claim_Division&limit=all"),
           api.get("/users").catch(() => ({ data: { data: [] } })),
         ]);
         if (cancelled) return;
