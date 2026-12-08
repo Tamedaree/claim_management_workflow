@@ -297,9 +297,10 @@ export default function Reports() {
       setLoading(true);
       try {
         const [claimsRes, activitiesRes] = await Promise.all([
-          api.get("/claims"),
-          api.get("/claim-activities").catch(() => ({ data: { data: [] } })),
-          api.get("/approval-thresholds").catch(() => ({ data: { data: [] } })),
+          api.get("/claims?limit=all"),
+          api.get("/claim-activities?limit=all").catch(() => ({
+            data: { data: [] },
+          })),
         ]);
         if (!cancelled) {
           setClaims(claimsRes.data?.data || []);
