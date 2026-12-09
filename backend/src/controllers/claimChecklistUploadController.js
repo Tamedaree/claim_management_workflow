@@ -11,6 +11,7 @@ const PRIVATE_DIR = path.resolve(
 const UPLOAD_ROLES = [
   "admin",
   "secretary",
+  "claim_adjuster",
   "claim_manager",
   "gio_claim_manager",
   "director",

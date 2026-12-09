@@ -96,7 +96,9 @@ export default function ClaimSearch() {
   const [openingChecklistId, setOpeningChecklistId] = useState(null);
   const [checklistError, setChecklistError] = useState("");
 
-  const isSecretary = user?.role === "secretary";
+  const canAccessChecklist = ["secretary", "claim_adjuster"].includes(
+    user?.role?.toLowerCase(),
+  );
 
   const handleOpenChecklist = async (claim) => {
     setOpeningChecklistId(claim.id);
@@ -566,7 +568,7 @@ export default function ClaimSearch() {
                     </div>
                   </Link>
 
-                  {isSecretary && supportsChecklist && (
+                  {canAccessChecklist && supportsChecklist && (
                     <Button
                       type="button"
                       size="sm"

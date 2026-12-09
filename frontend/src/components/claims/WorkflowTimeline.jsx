@@ -647,28 +647,18 @@ export default function WorkflowTimeline({ claim, user, onActivityUpdated }) {
     }
   };
 
-  const loadManagers = async () => {
+  const loadManagersForDirector = async () => {
     try {
-      let list = [];
-      try {
-        const res = await api.get("/users/lookup?role=claim_manager");
-        list = res.data?.data ?? res.data ?? [];
-      } catch {
-        list = [];
-      }
-      if (!Array.isArray(list) || list.length === 0) {
-        const resAll = await api.get("/users");
-        const all = resAll.data?.data ?? resAll.data ?? [];
-        list = (Array.isArray(all) ? all : []).filter(
-          (u) => u.role === "claim_manager",
-        );
-      }
-      const active = (Array.isArray(list) ? list : []).filter(
+      const [gioRes, cdRes] = await Promise.all([
+        api.get("/users/lookup?role=gio_claim_manager"),
+        api.get("/users/lookup?role=claim_manager"),
+      ]);
+      const gio = (gioRes.data?.data || []).filter(
         (u) => u.is_active !== false,
       );
-      setManager(await attachStaffNames(active));
-    } catch (err) {
-      console.error("Load manager failed", err);
+      const cd = (cdRes.data?.data || []).filter((u) => u.is_active !== false);
+      setManager(await attachStaffNames([...gio, ...cd]));
+    } catch {
       setManager([]);
     }
   };
@@ -803,7 +793,8 @@ export default function WorkflowTimeline({ claim, user, onActivityUpdated }) {
 
     if (isAdjusterAssignStage(stage.stage_name)) await loadAdjusters();
     if (isPrincipalAssignStageName(stage.stage_name)) await loadPrincipals();
-    if (isManagerAssignStageName(stage.stage_name)) await loadManagers();
+    if (isManagerAssignStageName(stage.stage_name))
+      await loadManagersForDirector();
   };
 
   const openReturnModal = (stage) => {
@@ -1205,6 +1196,19 @@ export default function WorkflowTimeline({ claim, user, onActivityUpdated }) {
       return;
     }
 
+    if (
+      actionModal.newStatus === "Completed" &&
+      isManagerAssignStageName(actionModal.stage?.stage_name || "") &&
+      !selectedManagerId
+    ) {
+      toast({
+        title: "Required field",
+        description: "Please select a Claim Manager or GIO Claim Manager.",
+        variant: "destructive",
+      });
+      return;
+    }
+
     setProcessing(true);
     try {
       const stage = actionModal.stage;
@@ -1398,8 +1402,17 @@ export default function WorkflowTimeline({ claim, user, onActivityUpdated }) {
         registrationData = {
           ...registrationData,
           manager_of_claim_id: selectedManagerId || "",
+          manager_of_claim_name:
+            selectedManager?.full_name || selectedManager?.email || "",
           manager_name:
             selectedManager?.full_name || selectedManager?.email || "",
+          assigned_manager_role: selectedManager?.role || "",
+          director_path:
+            selectedManager?.role === "gio_claim_manager"
+              ? "GIO"
+              : selectedManager?.role === "claim_manager"
+                ? "CLAIM_APPROVAL"
+                : "",
           director_comments: comments || "",
         };
       }
@@ -1618,19 +1631,60 @@ export default function WorkflowTimeline({ claim, user, onActivityUpdated }) {
             (p) => p.id === selectedManagerId,
           );
 
+          const isGioManager = selectedManager?.role === "gio_claim_manager";
+          const isCdManager = selectedManager?.role === "claim_manager";
+
+          if (!isGioManager && !isCdManager) {
+            toast({
+              title: "Invalid manager",
+              description:
+                "Director must assign a Claim Manager or GIO Claim Manager.",
+              variant: "destructive",
+            });
+            setProcessing(false);
+            return;
+          }
+
+          // Path from manager role → claim switches timeline on refresh
+          const nextWorkflowType = isGioManager
+            ? "GIO_Approval"
+            : "Claim_Division";
+          const nextApproverRole = isGioManager
+            ? "GIO_Claim_Manager"
+            : "Claim_Manager";
+
           await api.put(`/claims/${claim.id}`, {
+            workflow_type: nextWorkflowType,
             workflow_stage: nextStage?.stage_name || stage.stage_name,
             workflow_stage_order: nextStage?.stage_order || stage.stage_order,
             current_owner_id: selectedManagerId,
             current_owner_name:
               selectedManager?.full_name || selectedManager?.email || "",
-            current_department: nextStage?.department || stage.department,
-            current_approver_role: "None",
+            current_department: isGioManager
+              ? "GIO"
+              : nextStage?.department || stage.department || "Claim_Division",
+            current_approver_role: nextApproverRole,
             ...(!claimHasFinalStatus && { status: mappedStatus }),
             ...(claimAmountFromBids != null && {
               claim_amount: claimAmountFromBids,
             }),
           });
+          try {
+            await api.post("/notifications", {
+              user_id: selectedManagerId,
+              claim_id: claim.id,
+              claim_reference: claim.claim_reference,
+              title: isGioManager
+                ? "GIO case assigned to you"
+                : "Claim for approval assigned to you",
+              message: `${actorName} assigned ${claim.claim_reference} to you as ${
+                isGioManager ? "GIO Claim Manager" : "Claim Manager"
+              }.`,
+              type: "approval_required",
+            });
+          } catch {
+            /* ignore */
+          }
         } else if (nextStage) {
           // Normal advance: next owner = next stage's responsible_role (e.g. claim_manager)
           const nextRole = nextStage.responsible_role;
@@ -2281,23 +2335,32 @@ export default function WorkflowTimeline({ claim, user, onActivityUpdated }) {
                   <User className="w-4 h-4 text-violet-600" /> Claim Manager
                 </div>
                 <div className="space-y-1">
-                  <Label className="text-xs">Select Claim Manager</Label>
+                  <Label className="text-xs">
+                    Select Manager (GIO or Claim Division)
+                  </Label>
                   <Select
                     value={selectedManagerId}
                     onValueChange={setselectedManagerId}
                   >
                     <SelectTrigger>
-                      <SelectValue placeholder="Select Claim Manager..." />
+                      <SelectValue placeholder="Select Manager (GIO or Claim Division..." />
                     </SelectTrigger>
                     <SelectContent>
                       {manager.length === 0 ? (
                         <SelectItem value="_none" disabled>
-                          No Claim Manager found
+                          No Managers Found!
                         </SelectItem>
                       ) : (
                         manager.map((p) => (
                           <SelectItem key={p.id} value={p.id}>
                             {p.full_name || p.email}
+                            {p.role === "gio_claim_manager"
+                              ? " — GIO Claim Manager"
+                              : p.role === "claim_manager"
+                                ? " — Claim Manager"
+                                : p.role
+                                  ? ` — ${ROLE_LABELS[p.role] || p.role}`
+                                  : ""}
                           </SelectItem>
                         ))
                       )}

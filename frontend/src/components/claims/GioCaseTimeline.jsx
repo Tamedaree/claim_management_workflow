@@ -219,12 +219,33 @@ export default function GioCaseTimeline({ claim, user, onActivityUpdated }) {
     let cancelled = false;
     (async () => {
       try {
-        const role = needsManagerAssign
-          ? "gio_claim_manager"
-          : "gio_principal_claim_officer";
-        const res = await api.get(`/users/lookup?role=${role}`);
-        const list = (res.data.data || []).filter((u) => u.is_active !== false);
-        if (!cancelled) setAdjusters(list);
+        if (needsManagerAssign) {
+          // Director always sees both manager types
+          const [gioRes, cdRes] = await Promise.all([
+            api.get("/users/lookup?role=gio_claim_manager"),
+            api.get("/users/lookup?role=claim_manager"),
+          ]);
+          const gio = (gioRes.data?.data || []).filter(
+            (u) => u.is_active !== false,
+          );
+          const cd = (cdRes.data?.data || []).filter(
+            (u) => u.is_active !== false,
+          );
+          const merged = [
+            ...gio.map((u) => ({ ...u, _path: "GIO" })),
+            ...cd.map((u) => ({ ...u, _path: "CLAIM_APPROVAL" })),
+          ];
+          if (!cancelled) setAdjusters(merged);
+        } else {
+          // Manager Assignment → only GIO principal (if still on GIO path)
+          const res = await api.get(
+            "/users/lookup?role=gio_principal_claim_officer",
+          );
+          const list = (res.data?.data || []).filter(
+            (u) => u.is_active !== false,
+          );
+          if (!cancelled) setAdjusters(list);
+        }
       } catch {
         if (!cancelled) setAdjusters([]);
       }
@@ -340,6 +361,14 @@ export default function GioCaseTimeline({ claim, user, onActivityUpdated }) {
             .join(" ") ||
           selectedAdjuster.position_title ||
           selectedAdjuster.email;
+
+        payload.assign_user_role = selectedAdjuster.role;
+        payload.director_path =
+          selectedAdjuster.role === "gio_claim_manager"
+            ? "GIO"
+            : selectedAdjuster.role === "claim_manager"
+              ? "CLAIM_APPROVAL"
+              : undefined;
       }
 
       await api.post(`/claims/${claim.id}/complete-stage`, payload);
@@ -721,7 +750,7 @@ export default function GioCaseTimeline({ claim, user, onActivityUpdated }) {
               <div className="space-y-1.5">
                 <Label className="text-xs">
                   {needsManagerAssign
-                    ? "Assign GIO Claim Manager *"
+                    ? "Assign Manager (GIO or Claim Division) *"
                     : "Assign GIO Claim Principal *"}
                 </Label>
                 <Select
@@ -747,13 +776,12 @@ export default function GioCaseTimeline({ claim, user, onActivityUpdated }) {
                     ) : (
                       adjusters.map((a) => (
                         <SelectItem key={a.id} value={a.id}>
-                          {a.full_name ||
-                            [a.first_name, a.middle_name, a.last_name]
-                              .filter(Boolean)
-                              .join(" ") ||
-                            a.position_title ||
-                            a.email}
-                          {a.email && a.full_name ? ` (${a.email})` : ""}
+                          {a.full_name || a.email}
+                          {a.role === "gio_claim_manager"
+                            ? " — GIO Claim Manager"
+                            : a.role === "claim_manager"
+                              ? " — Claim Manager"
+                              : ""}
                         </SelectItem>
                       ))
                     )}

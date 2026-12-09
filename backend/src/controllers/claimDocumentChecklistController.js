@@ -388,7 +388,7 @@ export const updateDocumentReceivedStatus = async (req, res, next) => {
     const { claimId, documentId } = req.params;
     const received = req.body.received;
 
-    const allowedRoles = [...MANAGE_ROLES, "secretary"];
+    const allowedRoles = [...MANAGE_ROLES, "secretary", "claim_adjuster"];
 
     if (!allowedRoles.includes(req.user.role)) {
       return res.status(403).json({

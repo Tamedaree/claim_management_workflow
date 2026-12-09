@@ -36,6 +36,7 @@ router.post(
   authorize(
     "admin",
     "secretary",
+    "claim_adjuster",
     "claim_manager",
     "gio_claim_manager",
     "director",
@@ -51,6 +52,7 @@ router.post(
   authorize(
     "admin",
     "secretary",
+    "claim_adjuster",
     "claim_manager",
     "gio_claim_manager",
     "director",
@@ -64,6 +66,7 @@ router.patch(
   authorize(
     "admin",
     "secretary",
+    "claim_adjuster",
     "claim_manager",
     "gio_claim_manager",
     "director",
@@ -76,6 +79,7 @@ router.patch(
   authorize(
     "admin",
     "secretary",
+    "claim_adjuster",
     "claim_manager",
     "gio_claim_manager",
     "director",
@@ -132,6 +136,7 @@ router.patch(
   authorize(
     "admin",
     "secretary",
+    "claim_adjuster",
     "claim_manager",
     "gio_claim_manager",
     "director",
