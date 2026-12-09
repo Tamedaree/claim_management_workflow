@@ -26,7 +26,7 @@ const MANAGE_ROLES = [
   "ceo",
 ];
 
-const UPLOAD_ROLES = [...MANAGE_ROLES, "secretary"];
+const UPLOAD_ROLES = [...MANAGE_ROLES, "secretary", "claim_adjuster"];
 
 export default function ClaimDocumentChecklist() {
   const { id } = useParams();
@@ -49,7 +49,7 @@ export default function ClaimDocumentChecklist() {
 
   // User permissions
   const user = JSON.parse(localStorage.getItem("user") || "null");
-  const role = user?.role;
+  const role = user?.role?.toLowerCase();
 
   const canManage = MANAGE_ROLES.includes(role);
   const canUpload = UPLOAD_ROLES.includes(role);
