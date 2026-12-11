@@ -983,15 +983,27 @@ export const GIO_WORKFLOW_STAGES = [
 ];
 
 export const ESCALATION_CHAINS = {
+  // Claim Approval workflow
+  "Claim Manager Review": ["claim_manager", "director"],
+
+  "Director Decision": ["director", "senior_director"],
+
+  "Senior Director Decision": ["senior_director", "ceo"],
+
+  // Other Claim Division workflows
   Decision: ["claim_manager", "director"],
+
   "Work Order / Payment Authorization": [
     "claim_manager",
     "director",
     "senior_director",
     "ceo",
   ],
+
   "Discharge & Payment Approval": ["claim_manager", "director"],
+
   Closure: ["claim_manager", "director"],
+
   "Approval Review": ["director", "senior_director", "ceo"],
 };
 

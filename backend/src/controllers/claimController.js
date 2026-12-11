@@ -708,6 +708,29 @@ export const submitClaim = async (req, res, next) => {
   }
 };
 
+const CLAIM_DIVISION_HIERARCHY = [
+  "secretary",
+  "surveyor",
+  "claim_adjuster",
+  "principal_claim_officer",
+  "claim_manager",
+  "director",
+  "senior_director",
+  "ceo",
+];
+
+function canActOnClaimDivisionStage(actorRole, stageRole) {
+  if (!actorRole) return false;
+  if (actorRole === "admin") return true;
+  if (!stageRole) return false;
+  if (actorRole === stageRole) return true;
+
+  const actorLevel = CLAIM_DIVISION_HIERARCHY.indexOf(actorRole);
+  const stageLevel = CLAIM_DIVISION_HIERARCHY.indexOf(stageRole);
+
+  return actorLevel !== -1 && stageLevel !== -1 && actorLevel > stageLevel;
+}
+
 // @desc    Complete current GIO workflow stage and open next
 // @route   POST /api/claims/:id/complete-stage
 export const completeStage = async (req, res, next) => {
@@ -717,6 +740,8 @@ export const completeStage = async (req, res, next) => {
       action_taken,
       assign_user_id,
       assign_user_name,
+      assign_user_role, // optional hint from UI
+      director_path, // optional: "GIO" | "CLAIM_APPROVAL"
       finalize,
     } = req.body;
 
@@ -726,15 +751,26 @@ export const completeStage = async (req, res, next) => {
     });
 
     if (!claim) throw new ApiError(404, "Claim not found");
-    if (claim.workflow_type !== "GIO_Approval") {
-      throw new ApiError(400, "This endpoint is for GIO cases only");
+    if (
+      claim.workflow_type !== "GIO_Approval" &&
+      claim.workflow_type !== "Claim_Division"
+    ) {
+      throw new ApiError(400, "Unsupported workflow type");
     }
 
     const current = claim.activities.find((a) => a.status === "In_Progress");
     if (!current) throw new ApiError(400, "No in-progress stage found");
 
-    if (!canActOnGioStage(req.user.role, current.responsible_role)) {
-      throw new ApiError(403, "Not allowed to act on this GIO stage");
+    const canAct =
+      claim.workflow_type === "GIO_Approval"
+        ? canActOnGioStage(req.user.role, current.responsible_role)
+        : canActOnClaimDivisionStage(req.user.role, current.responsible_role);
+
+    if (!canAct) {
+      throw new ApiError(
+        403,
+        "You are not authorized to complete this workflow stage",
+      );
     }
 
     // Chief of GIO Decision → must assign a GIO Claim Adjuster
@@ -753,6 +789,466 @@ export const completeStage = async (req, res, next) => {
         400,
         "assign_user_id is required: select a GIO Claim Principal",
       );
+    }
+
+    let pathSwitch = null;
+    let assigneeName = null;
+
+    if (current.stage_name === ASSIGN_MANAGER_STAGE && assign_user_id) {
+      const assignee = await prisma.user.findUnique({
+        where: { id: assign_user_id },
+        select: {
+          id: true,
+          role: true,
+          email: true,
+          is_active: true,
+        },
+      });
+
+      if (!assignee || !assignee.is_active) {
+        throw new ApiError(
+          400,
+          "Selected manager does not exist or is inactive",
+        );
+      }
+
+      assigneeName = assignee.email;
+
+      // Trust DB role (ignore forged body)
+      if (assignee.role === "gio_claim_manager") {
+        pathSwitch = {
+          workflow_type: "GIO_Approval",
+          department: "GIO",
+          approverRole: "GIO_Claim_Manager", // must match CurrentApproverRole enum
+          assignee,
+        };
+      } else if (assignee.role === "claim_manager") {
+        pathSwitch = {
+          workflow_type: "Claim_Division",
+          department: "Claim_Division",
+          approverRole: "Claim_Manager",
+          assignee,
+        };
+      } else {
+        throw new ApiError(
+          400,
+          "Director must assign a Claim Manager or GIO Claim Manager",
+        );
+      }
+    }
+
+    // DIRECTOR SELECTED GIO CLAIM MANAGER:
+    // Preserve registration and Director Assignment history.
+    // Activate the GIO workflow and skip unfinished Claim Division activities.
+    if (
+      current.stage_name === ASSIGN_MANAGER_STAGE &&
+      pathSwitch?.workflow_type === "GIO_Approval"
+    ) {
+      const now = new Date();
+
+      const actorName =
+        req.user.full_name ||
+        [req.user.first_name, req.user.middle_name, req.user.last_name]
+          .filter(Boolean)
+          .join(" ") ||
+        req.user.email;
+
+      const gioManagerStage = GIO_WORKFLOW_STAGES.find(
+        (stage) => stage.stage_name === "Manager Assignment",
+      );
+
+      if (!gioManagerStage) {
+        throw new ApiError(
+          500,
+          "Manager Assignment stage is missing from GIO workflow configuration",
+        );
+      }
+
+      const result = await prisma.$transaction(async (tx) => {
+        // Complete the shared Director Assignment exactly once.
+        await tx.claimActivity.update({
+          where: { id: current.id },
+          data: {
+            status: "Completed",
+            completed_at: now,
+            comments:
+              comments ||
+              action_taken ||
+              `Director assigned ${assigneeName} as GIO Claim Manager.`,
+            responsible_user_id: req.user.id,
+            responsible_user_name: actorName,
+          },
+        });
+
+        // Skip unfinished activities from the unused Claim Division workflow.
+        // Earlier registration history and the shared Director Assignment remain.
+        const unusedActivities = claim.activities.filter(
+          (activity) =>
+            activity.id !== current.id &&
+            activity.stage_order > current.stage_order &&
+            activity.department === "Claim_Division" &&
+            !["Completed", "Skipped"].includes(activity.status),
+        );
+
+        for (const activity of unusedActivities) {
+          await tx.claimActivity.update({
+            where: { id: activity.id },
+            data: {
+              status: "Skipped",
+              completed_at: now,
+              comments: "Claim Division workflow not selected by Director.",
+            },
+          });
+        }
+
+        // Initialize GIO stages after registration and Director Assignment.
+        // Do not create a second registration or Director Assignment record.
+        for (const stage of GIO_WORKFLOW_STAGES.filter(
+          (item) => item.stage_order > current.stage_order,
+        )) {
+          const isManagerAssignment = stage.stage_name === "Manager Assignment";
+
+          const existingActivity = await tx.claimActivity.findFirst({
+            where: {
+              claim_id: claim.id,
+              stage_name: stage.stage_name,
+              department: "GIO",
+            },
+          });
+
+          const activityData = {
+            stage_order: stage.stage_order,
+            status: isManagerAssignment ? "In_Progress" : "Pending",
+            responsible_role: stage.responsible_role,
+            department: "GIO",
+            responsible_user_id: isManagerAssignment
+              ? pathSwitch.assignee.id
+              : null,
+            responsible_user_name: isManagerAssignment ? assigneeName : null,
+            started_at: isManagerAssignment ? now : null,
+            completed_at: null,
+            comments: null,
+          };
+
+          if (existingActivity) {
+            await tx.claimActivity.update({
+              where: { id: existingActivity.id },
+              data: activityData,
+            });
+          } else {
+            await tx.claimActivity.create({
+              data: {
+                claim_id: claim.id,
+                claim_reference: claim.claim_reference,
+                stage_name: stage.stage_name,
+                ...activityData,
+              },
+            });
+          }
+        }
+
+        await tx.claimAction.create({
+          data: {
+            claim_id: claim.id,
+            action_type: "Forwarded",
+            action_by_id: req.user.id,
+            action_by_name: actorName,
+            action_by_role: req.user.role,
+            workflow_type: "GIO_Approval",
+            comments:
+              comments ||
+              `Director assigned ${assigneeName} as GIO Claim Manager. GIO workflow activated.`,
+          },
+        });
+
+        const updated = await tx.claim.update({
+          where: { id: claim.id },
+          data: {
+            workflow_type: "GIO_Approval",
+            current_department: "GIO",
+            current_approver_role: "GIO_Claim_Manager",
+            workflow_stage: gioManagerStage.stage_name,
+            workflow_stage_order: gioManagerStage.stage_order,
+            status: "Manager_Assignment_Pending",
+            current_owner_id: pathSwitch.assignee.id,
+            current_owner_name: assigneeName,
+            assigned_performer_id: pathSwitch.assignee.id,
+            assigned_performer_name: assigneeName,
+            assignment_date: now,
+            remarks: action_taken || claim.remarks,
+          },
+          include: {
+            activities: { orderBy: { stage_order: "asc" } },
+            actions: { orderBy: { createdAt: "desc" } },
+          },
+        });
+
+        await tx.notification.create({
+          data: {
+            user_id: pathSwitch.assignee.id,
+            claim_id: claim.id,
+            claim_reference: claim.claim_reference,
+            title: `GIO case assigned: ${claim.claim_reference}`,
+            message:
+              "The Director assigned you as GIO Claim Manager. Please complete Manager Assignment.",
+            type: "approval_required",
+          },
+        });
+
+        return updated;
+      });
+
+      return res.json({
+        success: true,
+        message: "GIO workflow activated successfully",
+        data: result,
+      });
+    }
+
+    // DIRECTOR SELECTED CLAIM DIVISION MANAGER:
+    // Initialize the actual configured Claim Approval workflow.
+    if (
+      current.stage_name === ASSIGN_MANAGER_STAGE &&
+      pathSwitch?.workflow_type === "Claim_Division"
+    ) {
+      const now = new Date();
+
+      const actorName =
+        req.user.full_name ||
+        [req.user.first_name, req.user.middle_name, req.user.last_name]
+          .filter(Boolean)
+          .join(" ") ||
+        req.user.email;
+
+      const officeType = claim.originating_office_type || "District_Office";
+      const insuranceType = claim.insurance_type || "";
+
+      const configuredStages = await prisma.workflowStage.findMany({
+        where: {
+          workflow_type: "Claim_Division",
+          workflow_stream: "Claim_Approval",
+          is_active: true,
+        },
+        orderBy: { stage_order: "asc" },
+      });
+
+      const approvalStages = configuredStages.filter((stage) => {
+        const offices = stage.applicable_office_types || [];
+        const insuranceTypes = stage.applicable_insurance_types || [];
+
+        const officeMatches =
+          offices.length === 0 || offices.includes(officeType);
+
+        const insuranceMatches =
+          insuranceTypes.length === 0 || insuranceTypes.includes(insuranceType);
+
+        return officeMatches && insuranceMatches;
+      });
+
+      console.log("CLAIM APPROVAL WORKFLOW DEBUG:", {
+        claimReference: claim.claim_reference,
+        officeType,
+        insuranceType,
+        configuredStages: configuredStages.map((stage) => ({
+          name: stage.stage_name,
+          order: stage.stage_order,
+          offices: stage.applicable_office_types,
+          insuranceTypes: stage.applicable_insurance_types,
+        })),
+        filteredStages: approvalStages.map((stage) => ({
+          name: stage.stage_name,
+          order: stage.stage_order,
+        })),
+      });
+
+      if (!approvalStages.length) {
+        throw new ApiError(
+          400,
+          `No active Claim Approval workflow stages found for ${officeType}`,
+        );
+      }
+
+      const managerAssignmentStage = approvalStages.find(
+        (stage) => stage.stage_name === "Manager Assignment",
+      );
+
+      if (!managerAssignmentStage) {
+        throw new ApiError(
+          400,
+          "Manager Assignment stage is missing from Claim Approval configuration",
+        );
+      }
+
+      const result = await prisma.$transaction(async (tx) => {
+        // Complete Director Assignment.
+        await tx.claimActivity.update({
+          where: { id: current.id },
+          data: {
+            status: "Completed",
+            completed_at: now,
+            comments:
+              comments ||
+              action_taken ||
+              `Director assigned ${pathSwitch.assignee.email} as Claim Manager`,
+            responsible_user_id: req.user.id,
+            responsible_user_name: actorName,
+          },
+        });
+
+        // Do not continue the unused GIO workflow.
+        const approvalStageNames = new Set(
+          approvalStages.map((stage) => stage.stage_name),
+        );
+
+        console.log(
+          "CLAIM APPROVAL ACTIVITIES BEFORE SWITCH:",
+          claim.activities.map((activity) => ({
+            id: activity.id,
+            stage_name: activity.stage_name,
+            stage_order: activity.stage_order,
+            department: activity.department,
+            status: activity.status,
+          })),
+        );
+
+        console.log(
+          "CLAIM APPROVAL STAGES TO CREATE:",
+          approvalStages
+            .filter((stage) => stage.stage_order > current.stage_order)
+            .map((stage) => ({
+              stage_name: stage.stage_name,
+              stage_order: stage.stage_order,
+              responsible_role: stage.responsible_role,
+            })),
+        );
+
+        const unusedActivities = claim.activities.filter((activity) => {
+          if (activity.id === current.id) return false;
+          if (["Completed", "Skipped"].includes(activity.status)) return false;
+
+          // Preserve earlier registration history.
+          if (activity.stage_order < current.stage_order) return false;
+
+          // The configured Claim Approval activities are reset below.
+          if (
+            activity.department === "Claim_Division" &&
+            activity.stage_name !== ASSIGN_MANAGER_STAGE &&
+            approvalStageNames.has(activity.stage_name) &&
+            activity.stage_order > current.stage_order
+          ) {
+            return false;
+          }
+
+          return true;
+        });
+
+        for (const activity of unusedActivities) {
+          await tx.claimActivity.update({
+            where: { id: activity.id },
+            data: {
+              status: "Skipped",
+              comments: "GIO workflow not selected by Director.",
+            },
+          });
+        }
+
+        // Create or reset the configured Claim Approval activities.
+        for (const stage of approvalStages.filter(
+          (item) => item.stage_order > current.stage_order,
+        )) {
+          const existingActivity = await tx.claimActivity.findFirst({
+            where: {
+              claim_id: claim.id,
+              stage_name: stage.stage_name,
+              department: "Claim_Division",
+            },
+          });
+
+          const isFirst = stage.id === managerAssignmentStage.id;
+
+          const activityData = {
+            stage_order: stage.stage_order,
+            status: isFirst ? "In_Progress" : "Pending",
+            responsible_role: stage.responsible_role,
+            department: "Claim_Division",
+            responsible_user_id: isFirst ? pathSwitch.assignee.id : null,
+            responsible_user_name: isFirst ? assigneeName : null,
+            started_at: isFirst ? now : null,
+            completed_at: null,
+            comments: null,
+          };
+
+          if (existingActivity) {
+            await tx.claimActivity.update({
+              where: { id: existingActivity.id },
+              data: activityData,
+            });
+          } else {
+            await tx.claimActivity.create({
+              data: {
+                claim_id: claim.id,
+                claim_reference: claim.claim_reference,
+                stage_name: stage.stage_name,
+                ...activityData,
+              },
+            });
+          }
+        }
+
+        await tx.claimAction.create({
+          data: {
+            claim_id: claim.id,
+            action_type: "Forwarded",
+            action_by_id: req.user.id,
+            action_by_name: actorName,
+            action_by_role: req.user.role,
+            comments:
+              comments ||
+              `Director assigned ${pathSwitch.assignee.email} as Claim Manager. Claim Approval workflow activated.`,
+          },
+        });
+
+        const updated = await tx.claim.update({
+          where: { id: claim.id },
+          data: {
+            workflow_type: "Claim_Division",
+            current_department: "Claim_Division",
+            current_approver_role: "Claim_Manager",
+            workflow_stage: managerAssignmentStage.stage_name,
+            workflow_stage_order: managerAssignmentStage.stage_order,
+            status: "Pending_Assignment",
+            current_owner_id: pathSwitch.assignee.id,
+            current_owner_name: assigneeName,
+            assigned_performer_id: pathSwitch.assignee.id,
+            assigned_performer_name: assigneeName,
+            assignment_date: now,
+            remarks: action_taken || claim.remarks,
+          },
+          include: {
+            activities: { orderBy: { stage_order: "asc" } },
+            actions: { orderBy: { createdAt: "desc" } },
+          },
+        });
+
+        await tx.notification.create({
+          data: {
+            user_id: pathSwitch.assignee.id,
+            claim_id: claim.id,
+            claim_reference: claim.claim_reference,
+            title: `Claim Approval assigned: ${claim.claim_reference}`,
+            message: `The Director assigned you as Claim Manager. Please complete Manager Assignment.`,
+            type: "approval_required",
+          },
+        });
+
+        return updated;
+      });
+
+      return res.json({
+        success: true,
+        message: "Claim Approval workflow activated successfully",
+        data: result,
+      });
     }
 
     const now = new Date();
@@ -862,6 +1358,12 @@ export const completeStage = async (req, res, next) => {
           started_at: now,
           responsible_user_id: nextOwnerId,
           responsible_user_name: nextOwnerName,
+          ...(pathSwitch?.workflow_type === "Claim_Division"
+            ? {
+                responsible_role: "claim_manager",
+                department: "Claim_Division",
+              }
+            : {}),
         },
       });
 
@@ -871,7 +1373,10 @@ export const completeStage = async (req, res, next) => {
       const updated = await tx.claim.update({
         where: { id: claim.id },
         data: {
-          status: nextStatus,
+          status:
+            pathSwitch?.workflow_type === "Claim_Division"
+              ? "Pending_Assignment" // or your Claim Approval status for Manager Assignment
+              : nextStatus,
           workflow_stage: next.stage_name,
           workflow_stage_order: next.stage_order,
           remarks: action_taken || claim.remarks,
@@ -881,7 +1386,17 @@ export const completeStage = async (req, res, next) => {
           assigned_performer_name:
             assign_user_name || claim.assigned_performer_name,
           assignment_date: assign_user_id ? now : claim.assignment_date,
-          current_department: "GIO",
+
+          // PATH SWITCH — this is what changes the UI timeline
+          ...(pathSwitch
+            ? {
+                workflow_type: pathSwitch.workflow_type,
+                current_department: pathSwitch.department,
+                current_approver_role: pathSwitch.approverRole,
+              }
+            : {
+                current_department: "GIO",
+              }),
         },
         include: {
           activities: { orderBy: { stage_order: "asc" } },

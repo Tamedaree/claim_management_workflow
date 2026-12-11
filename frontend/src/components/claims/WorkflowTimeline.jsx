@@ -192,29 +192,21 @@ const isAdjusterAssignStage = (name = "") => {
   );
 };
 
-const isPrincipalAssignStageName = (name = "") => {
-  const n = name.toLowerCase();
-  return (
-    n.includes("claim review & assignment") ||
-    n.includes("claim review and assignment") ||
-    n.includes("claim manager") ||
-    n.includes("manager review") ||
-    n.includes("manager decision") ||
-    n.includes("manager assignment") ||
-    name === "Claim Review & Assignment"
-  );
+const isPrincipalAssignStageName = (name = "", stageOrder = null) => {
+  const normalizedName = String(name || "")
+    .trim()
+    .toLowerCase();
+
+  // Principal selection is ONLY for Manager Assignment (Stage 3).
+  return normalizedName === "manager assignment" && Number(stageOrder) === 3;
 };
 
 const isManagerAssignStageName = (name = "") => {
-  const n = name.toLowerCase();
+  const n = String(name || "").toLowerCase();
   return (
-    n.includes("Director Assignment") ||
-    n.includes("Director Assignment") ||
-    n.includes("Director assigns") ||
-    n.includes("Director review") ||
-    n.includes("Director decision") ||
-    n.includes("Director assignment") ||
-    name === "Director Assignment"
+    n === "director assignment" ||
+    n.includes("director assignment") ||
+    n.includes("director assigns")
   );
 };
 
@@ -579,8 +571,18 @@ export default function WorkflowTimeline({ claim, user, onActivityUpdated }) {
     return nameByEmail[s.toLowerCase()] || s;
   };
 
-  const getActivityForStage = (stageName) =>
-    activities.find((a) => a.stage_name === stageName);
+  const getActivityForStage = (stage) => {
+    if (!stage) return null;
+
+    return (
+      activities.find(
+        (activity) =>
+          activity.stage_name === stage.stage_name &&
+          Number(activity.stage_order) === Number(stage.stage_order) &&
+          (!stage.department || activity.department === stage.department),
+      ) || null
+    );
+  };
 
   const isMyStage = (stage, activity) => {
     if (user?.role === "admin") return true;
@@ -602,17 +604,31 @@ export default function WorkflowTimeline({ claim, user, onActivityUpdated }) {
     );
   };
 
-  const visibleStages = stages;
+  const visibleStages = stages.filter((stage) => {
+    const activity = getActivityForStage(stage);
+    return toDisplayStatus(activity?.status || "Pending") !== "Skipped";
+  });
 
   const canActOnStage = (stage) => {
-    const activity = getActivityForStage(stage.stage_name);
+    const activity = getActivityForStage(stage);
+
     if (!isMyStage(stage, activity)) return false;
-    const prev = stages
-      .filter((s) => s.stage_order < stage.stage_order)
-      .sort((a, b) => b.stage_order - a.stage_order)[0];
+
+    const previousStages = stages
+      .filter(
+        (s) =>
+          Number(s.stage_order) < Number(stage.stage_order) &&
+          (!stage.department || s.department === stage.department),
+      )
+      .sort((a, b) => Number(b.stage_order) - Number(a.stage_order));
+
+    const prev = previousStages[0];
+
     if (!prev) return true;
-    const prevAct = getActivityForStage(prev.stage_name);
+
+    const prevAct = getActivityForStage(prev);
     const prevStatus = toDisplayStatus(prevAct?.status || "Pending");
+
     return prevStatus === "Completed" || prevStatus === "Skipped";
   };
 
@@ -741,7 +757,7 @@ export default function WorkflowTimeline({ claim, user, onActivityUpdated }) {
       : { ...(activity?.registration_data || {}) };
 
     setActionModal({ stage, activity, newStatus });
-    setComments(prefill.correction_comments || "");
+    setComments(activity?.comments || prefill.correction_comments || "");
     setStageData(prefill);
     setReviewDate(prefill.review_date || "");
     setSelectedAdjusterId(
@@ -792,7 +808,9 @@ export default function WorkflowTimeline({ claim, user, onActivityUpdated }) {
     }
 
     if (isAdjusterAssignStage(stage.stage_name)) await loadAdjusters();
-    if (isPrincipalAssignStageName(stage.stage_name)) await loadPrincipals();
+    if (isPrincipalAssignStageName(stage.stage_name, stage.stage_order)) {
+      await loadPrincipals();
+    }
     if (isManagerAssignStageName(stage.stage_name))
       await loadManagersForDirector();
   };
@@ -935,8 +953,12 @@ export default function WorkflowTimeline({ claim, user, onActivityUpdated }) {
 
   const earlierStagesFor = (stage) =>
     stages
-      .filter((s) => s.stage_order < stage.stage_order)
-      .sort((a, b) => b.stage_order - a.stage_order);
+      .filter(
+        (s) =>
+          Number(s.stage_order) < Number(stage.stage_order) &&
+          (!stage.department || s.department === stage.department),
+      )
+      .sort((a, b) => Number(b.stage_order) - Number(a.stage_order));
 
   const handleReturnConfirm = async () => {
     if (isTerminal) {
@@ -992,9 +1014,7 @@ export default function WorkflowTimeline({ claim, user, onActivityUpdated }) {
         /* ignore */
       }
 
-      const targetActivity = activities.find(
-        (a) => a.stage_name === targetStage.stage_name,
-      );
+      const targetActivity = getActivityForStage(targetStage);
       if (
         targetActivity?.responsible_user_id &&
         targetActivity?.responsible_role === targetRole
@@ -1005,14 +1025,14 @@ export default function WorkflowTimeline({ claim, user, onActivityUpdated }) {
 
       const inRangeStages = stages.filter(
         (s) =>
-          s.stage_order >= targetStage.stage_order &&
-          s.stage_order <= returningStage.stage_order,
+          Number(s.stage_order) >= Number(targetStage.stage_order) &&
+          Number(s.stage_order) <= Number(returningStage.stage_order) &&
+          (!returningStage.department ||
+            s.department === returningStage.department),
       );
 
       for (const s of inRangeStages) {
-        const existingActivity = activities.find(
-          (a) => a.stage_name === s.stage_name,
-        );
+        const existingActivity = getActivityForStage(s);
         const isTarget = s.stage_order === targetStage.stage_order;
         const resetData = isTarget
           ? {
@@ -1111,8 +1131,11 @@ export default function WorkflowTimeline({ claim, user, onActivityUpdated }) {
   const isAssignmentStage =
     actionModal?.stage && isAdjusterAssignStage(actionModal.stage.stage_name);
   const isPrincipalAssignStage =
-    actionModal?.stage &&
-    isPrincipalAssignStageName(actionModal.stage.stage_name);
+    !!actionModal?.stage &&
+    isPrincipalAssignStageName(
+      actionModal.stage.stage_name,
+      actionModal.stage.stage_order,
+    );
 
   const isManagerAssignStage =
     actionModal?.stage &&
@@ -1306,7 +1329,7 @@ export default function WorkflowTimeline({ claim, user, onActivityUpdated }) {
             responsible_user_id: nextOwnerId,
             responsible_user_name: nextOwnerName,
             registration_data: updatedRegData,
-            comments,
+            comments: comments.trim() || existing?.comments || "",
           });
         } else {
           await api.post("/claim-activities", {
@@ -1471,6 +1494,72 @@ export default function WorkflowTimeline({ claim, user, onActivityUpdated }) {
         );
       }
 
+      // Handle Director Assignment through the dedicated backend transaction.
+      // This must run BEFORE updating ClaimActivity or creating ClaimAction below.
+      if (
+        prismaStatus === "Completed" &&
+        stage.stage_name === "Director Assignment"
+      ) {
+        const selectedManager = manager.find(
+          (person) => person.id === selectedManagerId,
+        );
+
+        if (!selectedManager) {
+          toast({
+            title: "Select manager",
+            description: "Choose a Claim Manager or GIO Claim Manager.",
+            variant: "destructive",
+          });
+          return;
+        }
+
+        if (
+          !["gio_claim_manager", "claim_manager"].includes(
+            selectedManager.role?.toLowerCase(),
+          )
+        ) {
+          toast({
+            title: "Invalid manager",
+            description:
+              "Director must assign a Claim Manager or GIO Claim Manager.",
+            variant: "destructive",
+          });
+          return;
+        }
+
+        await api.post(`/claims/${claim.id}/complete-stage`, {
+          comments: comments.trim(),
+          action_taken: comments,
+          assign_user_id: selectedManager.id,
+          assign_user_name:
+            selectedManager.full_name || selectedManager.email || "",
+          assign_user_role: selectedManager.role,
+        });
+
+        toast({
+          title: "Workflow assigned successfully",
+          description:
+            selectedManager.role.toLowerCase() === "gio_claim_manager"
+              ? "The GIO workflow has been activated."
+              : "The Claim Approval workflow has been activated.",
+        });
+
+        setActionModal(null);
+        setComments("");
+        setReviewDate("");
+        setSelectedAdjusterId("");
+        setSelectedPrincipalId("");
+        setselectedManagerId("");
+        setCompletionChoice("forward");
+        setStageData({});
+
+        await loadData();
+
+        if (onActivityUpdated) onActivityUpdated();
+
+        return;
+      }
+
       const activityData = {
         status: prismaStatus,
         comments: comments || existing?.comments || "",
@@ -1574,8 +1663,12 @@ export default function WorkflowTimeline({ claim, user, onActivityUpdated }) {
 
       if (prismaStatus === "Completed") {
         const nextStage = stages
-          .filter((s) => s.stage_order > stage.stage_order)
-          .sort((a, b) => a.stage_order - b.stage_order)[0];
+          .filter(
+            (s) =>
+              Number(s.stage_order) > Number(stage.stage_order) &&
+              (!stage.department || s.department === stage.department),
+          )
+          .sort((a, b) => Number(a.stage_order) - Number(b.stage_order))[0];
 
         const isFinalStage = !nextStage;
         const claimHasFinalStatus = [
@@ -1626,65 +1719,6 @@ export default function WorkflowTimeline({ claim, user, onActivityUpdated }) {
               claim_amount: claimAmountFromBids,
             }),
           });
-        } else if (isManagerAssignStage && selectedManagerId) {
-          const selectedManager = manager.find(
-            (p) => p.id === selectedManagerId,
-          );
-
-          const isGioManager = selectedManager?.role === "gio_claim_manager";
-          const isCdManager = selectedManager?.role === "claim_manager";
-
-          if (!isGioManager && !isCdManager) {
-            toast({
-              title: "Invalid manager",
-              description:
-                "Director must assign a Claim Manager or GIO Claim Manager.",
-              variant: "destructive",
-            });
-            setProcessing(false);
-            return;
-          }
-
-          // Path from manager role → claim switches timeline on refresh
-          const nextWorkflowType = isGioManager
-            ? "GIO_Approval"
-            : "Claim_Division";
-          const nextApproverRole = isGioManager
-            ? "GIO_Claim_Manager"
-            : "Claim_Manager";
-
-          await api.put(`/claims/${claim.id}`, {
-            workflow_type: nextWorkflowType,
-            workflow_stage: nextStage?.stage_name || stage.stage_name,
-            workflow_stage_order: nextStage?.stage_order || stage.stage_order,
-            current_owner_id: selectedManagerId,
-            current_owner_name:
-              selectedManager?.full_name || selectedManager?.email || "",
-            current_department: isGioManager
-              ? "GIO"
-              : nextStage?.department || stage.department || "Claim_Division",
-            current_approver_role: nextApproverRole,
-            ...(!claimHasFinalStatus && { status: mappedStatus }),
-            ...(claimAmountFromBids != null && {
-              claim_amount: claimAmountFromBids,
-            }),
-          });
-          try {
-            await api.post("/notifications", {
-              user_id: selectedManagerId,
-              claim_id: claim.id,
-              claim_reference: claim.claim_reference,
-              title: isGioManager
-                ? "GIO case assigned to you"
-                : "Claim for approval assigned to you",
-              message: `${actorName} assigned ${claim.claim_reference} to you as ${
-                isGioManager ? "GIO Claim Manager" : "Claim Manager"
-              }.`,
-              type: "approval_required",
-            });
-          } catch {
-            /* ignore */
-          }
         } else if (nextStage) {
           // Normal advance: next owner = next stage's responsible_role (e.g. claim_manager)
           const nextRole = nextStage.responsible_role;
@@ -1722,9 +1756,7 @@ export default function WorkflowTimeline({ claim, user, onActivityUpdated }) {
           });
 
           // Ensure next activity exists
-          const already = activities.find(
-            (a) => a.stage_name === nextStage.stage_name,
-          );
+          const already = getActivityForStage(nextStage);
           if (!already) {
             await api.post("/claim-activities", {
               claim_id: claim.id,
@@ -1877,7 +1909,7 @@ export default function WorkflowTimeline({ claim, user, onActivityUpdated }) {
                 </div>
               )}
               {visibleStages.map((stage, i) => {
-                const activity = getActivityForStage(stage.stage_name);
+                const activity = getActivityForStage(stage);
                 const status = toDisplayStatus(activity?.status || "Pending");
                 const isLast = i === visibleStages.length - 1;
                 const myStage = isMyStage(stage, activity);
@@ -2173,9 +2205,18 @@ export default function WorkflowTimeline({ claim, user, onActivityUpdated }) {
                       <div className="flex items-start justify-between gap-3 mt-1">
                         <div className="min-w-0 flex-1">
                           {activity?.comments && (
-                            <p className="text-xs text-muted-foreground italic">
-                              &quot;{activity.comments}&quot;
-                            </p>
+                            <div className="mt-2 rounded-md border bg-muted/30 p-3">
+                              <div className="flex items-center gap-2 mb-1">
+                                <MessageSquare className="w-3.5 h-3.5 text-blue-600" />
+                                <span className="text-xs font-semibold">
+                                  Stage Comments / Remarks
+                                </span>
+                              </div>
+
+                              <p className="text-xs text-muted-foreground whitespace-pre-wrap break-words">
+                                {activity.comments}
+                              </p>
+                            </div>
                           )}
                         </div>
 
@@ -2378,6 +2419,29 @@ export default function WorkflowTimeline({ claim, user, onActivityUpdated }) {
                   onChange={setStageData}
                 />
               )}
+
+            {/* Stage Comments / Remarks */}
+            <div className="space-y-2 rounded-lg border p-3">
+              <div className="flex items-center gap-2">
+                <MessageSquare className="w-4 h-4 text-blue-600" />
+                <Label className="text-sm font-semibold">
+                  Comments / Remarks
+                </Label>
+              </div>
+
+              <Textarea
+                value={comments}
+                onChange={(e) => setComments(e.target.value)}
+                placeholder={`Enter your comments or remarks for ${actionModal?.stage?.stage_name || "this stage"}...`}
+                rows={4}
+                className="resize-y"
+              />
+
+              <p className="text-xs text-muted-foreground">
+                Add observations, recommendations, explanations, or instructions
+                related to this workflow stage.
+              </p>
+            </div>
 
             {showTierChoice && (
               <div className="space-y-2 p-3 bg-amber-50/50 rounded-lg border border-amber-100">

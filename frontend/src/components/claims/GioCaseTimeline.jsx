@@ -180,10 +180,18 @@ export default function GioCaseTimeline({ claim, user, onActivityUpdated }) {
     claim?.status === "Completed" ||
     claim?.status === "Claim_Closed";
 
-  const currentStage = activities.find((a) => a.status === "In_Progress");
-  const needsManagerAssign = currentStage?.stage_name === ASSIGN_MANAGER_STAGE;
+  const currentStage = activities.find(
+    (a) => a.status === "In_Progress" && a.department === "GIO",
+  );
+
+  const needsManagerAssign =
+    currentStage?.stage_name === ASSIGN_MANAGER_STAGE &&
+    currentStage?.department === "GIO";
+
   const needsPrincipalAssign =
-    currentStage?.stage_name === ASSIGN_PRINCIPAL_STAGE;
+    currentStage?.stage_name === ASSIGN_PRINCIPAL_STAGE &&
+    currentStage?.department === "GIO";
+
   const needsAssign = needsManagerAssign || needsPrincipalAssign;
 
   const tierEntry = currentStage
@@ -201,8 +209,12 @@ export default function GioCaseTimeline({ claim, user, onActivityUpdated }) {
   // Stages earlier than the current in-progress one — return targets
   const earlierStages = currentStage
     ? activities
-        .filter((a) => a.stage_order < currentStage.stage_order)
-        .sort((a, b) => b.stage_order - a.stage_order) // most recent first
+        .filter(
+          (a) =>
+            Number(a.stage_order) < Number(currentStage.stage_order) &&
+            a.status !== "Skipped",
+        )
+        .sort((a, b) => Number(b.stage_order) - Number(a.stage_order))
     : [];
 
   const isReturned = RETURNED_STATUSES.includes(claim.status);
@@ -295,7 +307,7 @@ export default function GioCaseTimeline({ claim, user, onActivityUpdated }) {
       setProcessing(true);
       try {
         const targetStage = activities.find(
-          (a) => a.stage_order === Number(returnTargetOrder),
+          (a) => String(a.id) === String(returnTargetOrder),
         );
         await api.post(`/claims/${claim.id}/return-stage`, {
           comments,
@@ -387,7 +399,7 @@ export default function GioCaseTimeline({ claim, user, onActivityUpdated }) {
       setComments("");
       setCompletionChoice("forward");
       setSelectedAdjusterId("");
-      if (onActivityUpdated) onActivityUpdated();
+      if (onActivityUpdated) await onActivityUpdated();
     } catch (e) {
       toast({
         title: "Error",
@@ -501,188 +513,194 @@ export default function GioCaseTimeline({ claim, user, onActivityUpdated }) {
           </p>
 
           <div className="space-y-0">
-            {activities.map((activity, i) => {
-              const status = toDisplayStatus(activity.status);
-              const isLast = i === activities.length - 1;
-              const mine = canActOnGioStage(
-                user?.role,
-                activity.responsible_role,
-              );
-              const isSkipped = status === "Skipped";
-
-              const icon =
-                status === "Completed" ? (
-                  <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                ) : status === "In Progress" ? (
-                  <Clock className="w-4 h-4 text-blue-600" />
-                ) : isSkipped ? (
-                  <SkipForward className="w-4 h-4 text-slate-400" />
-                ) : (
-                  <Circle className="w-4 h-4 text-gray-300" />
+            {activities
+              .filter((activity) => activity.status !== "Skipped")
+              .map((activity, i) => {
+                const status = toDisplayStatus(activity.status);
+                const isLast = i === activities.length - 1;
+                const mine = canActOnGioStage(
+                  user?.role,
+                  activity.responsible_role,
                 );
+                const isSkipped = status === "Skipped";
 
-              const bgColor =
-                status === "Completed"
-                  ? "bg-emerald-50"
-                  : status === "In Progress"
-                    ? "bg-blue-50"
-                    : isSkipped
-                      ? "bg-slate-50"
-                      : "bg-gray-50";
+                const icon =
+                  status === "Completed" ? (
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                  ) : status === "In Progress" ? (
+                    <Clock className="w-4 h-4 text-blue-600" />
+                  ) : isSkipped ? (
+                    <SkipForward className="w-4 h-4 text-slate-400" />
+                  ) : (
+                    <Circle className="w-4 h-4 text-gray-300" />
+                  );
 
-              return (
-                <div
-                  key={activity.id}
-                  className={`flex gap-3 pb-3 relative ${
-                    mine && status === "In Progress"
-                      ? "ring-1 ring-blue-200 rounded-lg p-2 -m-1"
-                      : ""
-                  } ${isSkipped ? "opacity-60" : ""}`}
-                >
-                  {!isLast && (
-                    <div
-                      className={`absolute left-[15px] top-8 bottom-0 w-0.5 ${
-                        status === "Completed" ? "bg-emerald-200" : "bg-border"
-                      }`}
-                    />
-                  )}
+                const bgColor =
+                  status === "Completed"
+                    ? "bg-emerald-50"
+                    : status === "In Progress"
+                      ? "bg-blue-50"
+                      : isSkipped
+                        ? "bg-slate-50"
+                        : "bg-gray-50";
 
+                return (
                   <div
-                    className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 ${bgColor}`}
+                    key={activity.id}
+                    className={`flex gap-3 pb-3 relative ${
+                      mine && status === "In Progress"
+                        ? "ring-1 ring-blue-200 rounded-lg p-2 -m-1"
+                        : ""
+                    } ${isSkipped ? "opacity-60" : ""}`}
                   >
-                    {icon}
-                  </div>
+                    {!isLast && (
+                      <div
+                        className={`absolute left-[15px] top-8 bottom-0 w-0.5 ${
+                          status === "Completed"
+                            ? "bg-emerald-200"
+                            : "bg-border"
+                        }`}
+                      />
+                    )}
 
-                  <div className="flex-1 min-w-0 pb-2">
-                    <div className="flex items-center justify-between gap-2 flex-wrap">
-                      <div className="flex items-center gap-2">
-                        <span
-                          className={`text-sm font-medium ${
-                            isSkipped ? "line-through decoration-1" : ""
-                          }`}
-                          title={getStageDescription(activity.stage_name)}
-                        >
-                          {getStageLabel(activity.stage_name)}
-                        </span>
-                        <Badge
-                          className={`text-[10px] ${
-                            ACTIVITY_STATUS_COLORS[status] || ""
-                          }`}
-                        >
-                          {status}
-                        </Badge>
-                        {mine && status === "In Progress" && (
-                          <Badge className="text-[10px] bg-blue-100 text-blue-700">
-                            Your Role
+                    <div
+                      className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 ${bgColor}`}
+                    >
+                      {icon}
+                    </div>
+
+                    <div className="flex-1 min-w-0 pb-2">
+                      <div className="flex items-center justify-between gap-2 flex-wrap">
+                        <div className="flex items-center gap-2">
+                          <span
+                            className={`text-sm font-medium ${
+                              isSkipped ? "line-through decoration-1" : ""
+                            }`}
+                            title={getStageDescription(activity.stage_name)}
+                          >
+                            {getStageLabel(activity.stage_name)}
+                          </span>
+                          <Badge
+                            className={`text-[10px] ${
+                              ACTIVITY_STATUS_COLORS[status] || ""
+                            }`}
+                          >
+                            {status}
                           </Badge>
-                        )}
-                      </div>
+                          {mine && status === "In Progress" && (
+                            <Badge className="text-[10px] bg-blue-100 text-blue-700">
+                              Your Role
+                            </Badge>
+                          )}
+                        </div>
 
-                      {status === "In Progress" && !isClosed && (
-                        <div>
-                          {mine ? (
-                            <div className="flex gap-1 flex-wrap justify-end">
-                              <Button
-                                size="sm"
-                                variant="ghost"
-                                className="h-7 px-2 text-xs text-emerald-700 hover:text-emerald-800"
-                                onClick={() => openActionDialog("forward")}
-                              >
-                                <ArrowRight className="w-3 h-3 mr-1" /> Complete
-                                &amp; Forward
-                              </Button>
-                              {earlierStages.length > 0 && (
+                        {status === "In Progress" && !isClosed && (
+                          <div>
+                            {mine ? (
+                              <div className="flex gap-1 flex-wrap justify-end">
                                 <Button
                                   size="sm"
                                   variant="ghost"
-                                  className="h-7 px-2 text-xs text-orange-700 hover:text-orange-800"
-                                  onClick={() => openActionDialog("return")}
+                                  className="h-7 px-2 text-xs text-emerald-700 hover:text-emerald-800"
+                                  onClick={() => openActionDialog("forward")}
                                 >
-                                  <RotateCcw className="w-3 h-3 mr-1" /> Return
-                                  for correction
+                                  <ArrowRight className="w-3 h-3 mr-1" />{" "}
+                                  Complete &amp; Forward
                                 </Button>
-                              )}
+                                {earlierStages.length > 0 && (
+                                  <Button
+                                    size="sm"
+                                    variant="ghost"
+                                    className="h-7 px-2 text-xs text-orange-700 hover:text-orange-800"
+                                    onClick={() => openActionDialog("return")}
+                                  >
+                                    <RotateCcw className="w-3 h-3 mr-1" />{" "}
+                                    Return for correction
+                                  </Button>
+                                )}
 
-                              {/* Delay Reason button */}
-                              <Button
-                                size="sm"
-                                variant="ghost"
-                                className={`h-7 px-2 text-xs ${
-                                  activity.delay_reason
-                                    ? "text-red-700 hover:text-red-800"
-                                    : "text-blue-700 hover:text-blue-800"
-                                }`}
-                                onClick={() => openDelayReason(activity)}
-                              >
-                                <MessageSquare className="w-3 h-3 mr-1" />
-                                {activity.delay_reason
-                                  ? "View Delay Reason"
-                                  : "Delay Reason"}
-                              </Button>
-                            </div>
-                          ) : (
-                            <span className="flex items-center gap-1 text-[10px] text-muted-foreground">
-                              <Lock className="w-3 h-3" />{" "}
-                              {ROLE_LABELS[activity.responsible_role] ||
-                                activity.responsible_role}
-                            </span>
-                          )}
-                        </div>
-                      )}
-                      {/* Show saved delay reason even after stage completion */}
-                      {activity.delay_reason && (
-                        <div className="flex justify-end mt-2">
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            className="h-7 px-2 text-xs text-red-700 hover:text-red-800"
-                            onClick={() => openDelayReason(activity)}
-                          >
-                            <MessageSquare className="w-3 h-3 mr-1" />
-                            View Delay Reason
-                          </Button>
-                        </div>
+                                {/* Delay Reason button */}
+                                <Button
+                                  size="sm"
+                                  variant="ghost"
+                                  className={`h-7 px-2 text-xs ${
+                                    activity.delay_reason
+                                      ? "text-red-700 hover:text-red-800"
+                                      : "text-blue-700 hover:text-blue-800"
+                                  }`}
+                                  onClick={() => openDelayReason(activity)}
+                                >
+                                  <MessageSquare className="w-3 h-3 mr-1" />
+                                  {activity.delay_reason
+                                    ? "View Delay Reason"
+                                    : "Delay Reason"}
+                                </Button>
+                              </div>
+                            ) : (
+                              <span className="flex items-center gap-1 text-[10px] text-muted-foreground">
+                                <Lock className="w-3 h-3" />{" "}
+                                {ROLE_LABELS[activity.responsible_role] ||
+                                  activity.responsible_role}
+                              </span>
+                            )}
+                          </div>
+                        )}
+                        {/* Show saved delay reason even after stage completion */}
+                        {activity.delay_reason && (
+                          <div className="flex justify-end mt-2">
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              className="h-7 px-2 text-xs text-red-700 hover:text-red-800"
+                              onClick={() => openDelayReason(activity)}
+                            >
+                              <MessageSquare className="w-3 h-3 mr-1" />
+                              View Delay Reason
+                            </Button>
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="flex items-center gap-3 mt-1 text-[10px] text-muted-foreground flex-wrap">
+                        <span className="flex items-center gap-1">
+                          <User className="w-3 h-3" />
+                          {ROLE_LABELS[activity.responsible_role] ||
+                            activity.responsible_role}
+                        </span>
+                        <span className="flex items-center gap-1">
+                          <Building2 className="w-3 h-3" />
+                          GIO
+                        </span>
+                        {activity.responsible_user_name && (
+                          <span>· {activity.responsible_user_name}</span>
+                        )}
+                        {activity.started_at && (
+                          <span>
+                            · Started:{" "}
+                            {moment(activity.started_at).format(
+                              "DD MMM, HH:mm",
+                            )}
+                          </span>
+                        )}
+                        {activity.completed_at && (
+                          <span>
+                            · Done:{" "}
+                            {moment(activity.completed_at).format(
+                              "DD MMM, HH:mm",
+                            )}
+                          </span>
+                        )}
+                      </div>
+
+                      {activity.comments && (
+                        <p className="text-xs text-muted-foreground mt-1 italic">
+                          &quot;{activity.comments}&quot;
+                        </p>
                       )}
                     </div>
-
-                    <div className="flex items-center gap-3 mt-1 text-[10px] text-muted-foreground flex-wrap">
-                      <span className="flex items-center gap-1">
-                        <User className="w-3 h-3" />
-                        {ROLE_LABELS[activity.responsible_role] ||
-                          activity.responsible_role}
-                      </span>
-                      <span className="flex items-center gap-1">
-                        <Building2 className="w-3 h-3" />
-                        GIO
-                      </span>
-                      {activity.responsible_user_name && (
-                        <span>· {activity.responsible_user_name}</span>
-                      )}
-                      {activity.started_at && (
-                        <span>
-                          · Started:{" "}
-                          {moment(activity.started_at).format("DD MMM, HH:mm")}
-                        </span>
-                      )}
-                      {activity.completed_at && (
-                        <span>
-                          · Done:{" "}
-                          {moment(activity.completed_at).format(
-                            "DD MMM, HH:mm",
-                          )}
-                        </span>
-                      )}
-                    </div>
-
-                    {activity.comments && (
-                      <p className="text-xs text-muted-foreground mt-1 italic">
-                        &quot;{activity.comments}&quot;
-                      </p>
-                    )}
                   </div>
-                </div>
-              );
-            })}
+                );
+              })}
           </div>
         </CardContent>
       </Card>
@@ -734,7 +752,7 @@ export default function GioCaseTimeline({ claim, user, onActivityUpdated }) {
                     </SelectTrigger>
                     <SelectContent>
                       {earlierStages.map((a) => (
-                        <SelectItem key={a.id} value={String(a.stage_order)}>
+                        <SelectItem key={a.id} value={String(a.id)}>
                           {getStageLabel(a.stage_name)} ·{" "}
                           {ROLE_LABELS[a.responsible_role] ||
                             a.responsible_role}
