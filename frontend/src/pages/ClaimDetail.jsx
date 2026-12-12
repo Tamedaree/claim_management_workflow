@@ -676,6 +676,7 @@ export default function ClaimDetail() {
   // eslint-disable-next-line no-unused-vars
   const canCompleteRegistration =
     claim?.workflow_type === "Claim_Division" &&
+    claim?.registration_type === "New_Claim_Notification" &&
     claim?.registration_complete === false &&
     (user?.role === "claim_adjuster" || user?.role === "admin") &&
     (user?.role === "admin" ||
@@ -1015,8 +1016,9 @@ export default function ClaimDetail() {
         </Card>
       )}
 
-      {/* Claim Division — complete registration (claim adjuster) */}
+      {/* New Claim Notification — complete registration */}
       {claim.workflow_type === "Claim_Division" &&
+        claim.registration_type === "New_Claim_Notification" &&
         claim.registration_complete === false &&
         (user?.role === "claim_adjuster" || user?.role === "admin") && (
           <Card className="border-0 shadow-sm border-l-4 border-l-amber-500">
