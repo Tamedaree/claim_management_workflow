@@ -260,6 +260,7 @@ export const resetStaffPassword = async (req, res, next) => {
     if (!password) {
       throw new ApiError(400, "Password is required");
     }
+
     await assertPasswordPolicy(password);
 
     const staff = await prisma.staffMember.findUnique({
@@ -273,6 +274,7 @@ export const resetStaffPassword = async (req, res, next) => {
     const linkedUser = await prisma.user.findUnique({
       where: { email: staff.email },
     });
+
     if (!linkedUser) {
       throw new ApiError(
         404,
@@ -283,13 +285,18 @@ export const resetStaffPassword = async (req, res, next) => {
     const hashedPassword = await bcrypt.hash(password, 12);
 
     await prisma.user.update({
-      where: { email: staff.email },
-      data: { password: hashedPassword },
+      where: { id: linkedUser.id },
+      data: {
+        password: hashedPassword,
+        must_change_password: true,
+        failed_login_attempts: 0,
+        locked_until: null,
+      },
     });
 
     res.json({
       success: true,
-      message: "Password reset successfully",
+      message: "Password reset successfully. Account unlocked.",
     });
   } catch (error) {
     next(error);

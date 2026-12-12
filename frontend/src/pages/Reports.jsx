@@ -601,7 +601,10 @@ export default function Reports() {
       if (!map[type]) map[type] = { type, count: 0, closed: 0, amount: 0 };
       map[type].count += 1;
       if (isClosed(c)) map[type].closed += 1;
-      map[type].amount += c.claim_amount || 0;
+      map[type].amount +=
+        (c.workflow_type || "Claim_Division") === "GIO_Approval"
+          ? Number(c.final_approval_amount) || 0
+          : Number(c.claim_amount) || 0;
     });
     return Object.values(map).sort((a, b) => b.count - a.count);
   }, [filtered]);
@@ -613,7 +616,10 @@ export default function Reports() {
       .map((c) => ({
         claim_reference: c.claim_reference,
         decision: c.registration_data.decision_type,
-        amount: c.claim_amount,
+        amount:
+          (c.workflow_type || "Claim_Division") === "GIO_Approval"
+            ? Number(c.final_approval_amount) || 0
+            : Number(c.claim_amount) || 0,
       }));
   }, [filtered]);
   const decisionSummary = useMemo(() => {
@@ -648,7 +654,10 @@ export default function Reports() {
         claim_reference: c.claim_reference,
         insured: c.claimant_name,
         status: c.status,
-        amount: c.claim_amount,
+        amount:
+          (c.workflow_type || "Claim_Division") === "GIO_Approval"
+            ? Number(c.final_approval_amount) || 0
+            : Number(c.claim_amount) || 0,
       }));
   }, [filtered, linkMeta.field]);
 

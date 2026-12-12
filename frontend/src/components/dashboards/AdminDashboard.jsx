@@ -2,6 +2,7 @@ import { useState, useEffect } from "react";
 import { useOutletContext, Link } from "react-router-dom";
 import api from "@/api/api";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { dedupeClosedWhenActiveExists } from "@/lib/claimDedupe";
 import {
   FileText,
   ArrowRight,
@@ -148,19 +149,37 @@ export default function AdminDashboard() {
     );
   }
 
-  const claimDivisionClaims = claims.filter(
+  const claimsVisible = dedupeClosedWhenActiveExists(claims);
+
+  const claimDivisionClaims = claimsVisible.filter(
     (c) => c.workflow_type !== "GIO_Approval",
   );
-  const gioClaims = claims.filter((c) => c.workflow_type === "GIO_Approval");
+
+  const gioClaims = claimsVisible.filter(
+    (c) => c.workflow_type === "GIO_Approval",
+  );
 
   const claimDivisionAmount = claimDivisionClaims.reduce(
     (sum, c) => sum + (c.claim_amount || 0),
     0,
   );
   const gioAmount = gioClaims.reduce(
-    (sum, c) => sum + (c.claim_amount || 0),
+    (sum, c) => sum + (Number(c.final_approval_amount) || 0),
     0,
   );
+
+  console.table(
+    gioClaims.map((c) => ({
+      claim_number: c.claim_number,
+      claim_reference: c.claim_reference,
+      workflow_type: c.workflow_type,
+      status: c.status,
+      claim_amount: c.claim_amount,
+    })),
+  );
+
+  console.log("Total GIO Claims:", gioClaims.length);
+  console.log("Total GIO Value:", gioAmount);
 
   // Role distribution
   const roleBreakdown = {};

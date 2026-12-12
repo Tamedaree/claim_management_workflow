@@ -21,6 +21,7 @@ import {
   KeyRound,
 } from "lucide-react";
 import moment from "moment";
+import { getNotificationSocket } from "@/lib/socket";
 
 const TYPE_ICONS = {
   approval_required: ClipboardCheck,
@@ -62,6 +63,14 @@ export default function Notifications() {
   const [notifications, setNotifications] = useState([]);
   const [loading, setLoading] = useState(true);
 
+  const syncUnreadCount = (list) => {
+    window.dispatchEvent(
+      new CustomEvent("notifications:unread-count", {
+        detail: list.filter((n) => !n.is_read).length,
+      }),
+    );
+  };
+
   // Declare first
   // eslint-disable-next-line no-unused-vars
   const loadNotifications = async () => {
@@ -79,28 +88,53 @@ export default function Notifications() {
   };
 
   // Then effect
+
   useEffect(() => {
     if (!user) return;
 
     let cancelled = false;
 
-    (async () => {
-      setLoading(true);
+    const loadNotifications = async () => {
       try {
         const res = await api.get("/notifications");
         const list = res.data?.data ?? res.data ?? [];
+
         if (!cancelled) {
           setNotifications(Array.isArray(list) ? list : []);
         }
-      } catch {
-        // silent
+      } catch (error) {
+        console.error("Failed to load notifications:", error);
       } finally {
-        if (!cancelled) setLoading(false);
+        if (!cancelled) {
+          setLoading(false);
+        }
       }
-    })();
+    };
+
+    // Load existing notifications first.
+    loadNotifications();
+
+    // Listen for new notifications in real time.
+    const socket = getNotificationSocket();
+
+    const handleNewNotification = (notification) => {
+      if (!notification?.id || cancelled) return;
+
+      setNotifications((previous) => {
+        // Prevent duplicate notifications.
+        if (previous.some((item) => item.id === notification.id)) {
+          return previous;
+        }
+
+        return [notification, ...previous];
+      });
+    };
+
+    socket?.on("notification:new", handleNewNotification);
 
     return () => {
       cancelled = true;
+      socket?.off("notification:new", handleNewNotification);
     };
   }, [user]);
 
@@ -108,9 +142,14 @@ export default function Notifications() {
     if (notif.is_read) return;
     try {
       await api.patch(`/notifications/${notif.id}/read`);
-      setNotifications((prev) =>
-        prev.map((n) => (n.id === notif.id ? { ...n, is_read: true } : n)),
-      );
+      setNotifications((prev) => {
+        const updated = prev.map((n) =>
+          n.id === notif.id ? { ...n, is_read: true } : n,
+        );
+
+        syncUnreadCount(updated);
+        return updated;
+      });
     } catch {
       // silent
     }
@@ -119,7 +158,11 @@ export default function Notifications() {
   const markAllRead = async () => {
     try {
       await api.patch("/notifications/read-all");
-      setNotifications((prev) => prev.map((n) => ({ ...n, is_read: true })));
+      setNotifications((prev) => {
+        const updated = prev.map((n) => ({ ...n, is_read: true }));
+        syncUnreadCount(updated);
+        return updated;
+      });
     } catch {
       // silent
     }
@@ -128,7 +171,11 @@ export default function Notifications() {
   const deleteNotif = async (notif) => {
     try {
       await api.delete(`/notifications/${notif.id}`);
-      setNotifications((prev) => prev.filter((n) => n.id !== notif.id));
+      setNotifications((prev) => {
+        const updated = prev.filter((n) => n.id !== notif.id);
+        syncUnreadCount(updated);
+        return updated;
+      });
     } catch {
       // silent
     }

@@ -73,7 +73,8 @@ export const register = async (req, res, next) => {
 // @route   POST /api/auth/login
 export const login = async (req, res, next) => {
   try {
-    const { email, password } = req.body;
+    const { password } = req.body;
+    const email = req.body.email?.trim().toLowerCase();
 
     if (!email || !password) {
       throw new ApiError(400, "Email and password are required");
@@ -352,46 +353,65 @@ export const uploadProfileImage = async (req, res, next) => {
 
 export const resetStaffPassword = async (req, res, next) => {
   try {
-    const { password } = req.body; // temp password from admin UI
+    const { password } = req.body;
+
     if (!password) {
       throw new ApiError(400, "Password is required");
     }
+
     await assertPasswordPolicy(password);
 
-    const hashed = await bcrypt.hash(password, 12);
-
-    // Update StaffMember if you keep a staff row, AND the login User by email
     const staff = await prisma.staffMember.findUnique({
       where: { id: req.params.id },
     });
-    if (!staff) throw new ApiError(404, "Staff not found");
 
+    if (!staff) {
+      throw new ApiError(404, "Staff not found");
+    }
+
+    const email = staff.email?.trim().toLowerCase();
+
+    if (!email) {
+      throw new ApiError(400, "Staff email is missing");
+    }
+
+    const user = await prisma.user.findUnique({
+      where: { email },
+    });
+
+    if (!user) {
+      throw new ApiError(404, "Login account not found");
+    }
+
+    const hashed = await bcrypt.hash(password, 12);
+
+    // Reset password and immediately unlock account
     await prisma.user.update({
-      where: { email: staff.email },
+      where: { id: user.id },
       data: {
         password: hashed,
         must_change_password: true,
+        failed_login_attempts: 0,
+        locked_until: null,
       },
     });
 
     try {
       await notifyAdmins({
         title: "Password reset by admin",
-        message: `Temporary password set for ${staff.email}. User must change it on next login.`,
+        message: `Temporary password set for ${email}. Account unlocked.`,
         type: "security_alert",
       });
     } catch {
-      // non-fatal
+      // Notification failure should not block password reset.
     }
 
-    // Never persist plain password in DB
     res.json({
       success: true,
-      message: "Temporary password set. User must change it on next login.",
-      // Return plain password ONLY in this admin response so UI can show/copy once
+      message: "Password reset successfully. Account unlocked.",
       temporaryPassword: password,
     });
-  } catch (e) {
-    next(e);
+  } catch (error) {
+    next(error);
   }
 };

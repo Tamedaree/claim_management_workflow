@@ -181,7 +181,9 @@ export default function SecretaryDashboard() {
             c.registration_data?.approval_case_reason ||
             c.registration_data?.gio_case_reason,
         ),
-        c.claim_amount || 0,
+        isGio
+          ? Number(c.final_approval_amount) || 0
+          : Number(c.claim_amount) || 0,
         c.workflow_stage || "",
         String(c.status || "").replace(/_/g, " "),
         c.assigned_performer_name || c.current_owner_name || "",
@@ -294,7 +296,9 @@ export default function SecretaryDashboard() {
                   <TableHead className="text-xs">Insured</TableHead>
                   <TableHead className="text-xs">Class</TableHead>
                   <TableHead className="text-xs">Case reason</TableHead>
-                  <TableHead className="text-xs">Amount</TableHead>
+                  <TableHead className="text-xs">
+                    Approved / Claim Amount
+                  </TableHead>
                   <TableHead className="text-xs">Stage</TableHead>
                   <TableHead className="text-xs">Status</TableHead>
                   <TableHead className="text-xs">Assigned to</TableHead>
@@ -369,7 +373,11 @@ export default function SecretaryDashboard() {
                           )}
                         </TableCell>
                         <TableCell className="text-sm font-medium whitespace-nowrap">
-                          {formatCurrency(c.claim_amount || 0)}
+                          {formatCurrency(
+                            isGio
+                              ? Number(c.final_approval_amount) || 0
+                              : Number(c.claim_amount) || 0,
+                          )}
                         </TableCell>
                         <TableCell className="text-xs max-w-[130px] truncate">
                           {c.workflow_stage || "—"}

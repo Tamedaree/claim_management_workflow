@@ -52,6 +52,22 @@ const CLOSED_STATUSES = new Set([
   "Approved",
 ]);
 
+const IN_PROGRESS_STATUSES = new Set([
+  "Submitted",
+  "Under_Review",
+  "Escalated",
+  "Claim_Registered",
+  "Assigned_to_Principal_of_Claim",
+  "Assigned_to_Claim_Adjuster",
+  "Underwriting_Verification",
+  "Survey_in_Progress",
+  "Principal_Review_Pending",
+  "Bid_Tender_in_Progress",
+  "Work_Order_Approved",
+  "Payment_Preparation",
+  "Payment_Approved",
+]);
+
 function isClosed(c) {
   return CLOSED_STATUSES.has(c.status) || !!c.closure_date;
 }
@@ -156,14 +172,7 @@ export default function ClaimAdjusterDashboard() {
   const inProgressCount = useMemo(
     () =>
       baseList.filter(
-        (c) =>
-          !isClosed(c) &&
-          [
-            "Assigned_to_Claim_Adjuster",
-            "Survey_in_Progress",
-            "Claim_Registered",
-            "Pending_Assignment",
-          ].includes(c.status),
+        (claim) => !isClosed(claim) && IN_PROGRESS_STATUSES.has(claim.status),
       ).length,
     [baseList],
   );

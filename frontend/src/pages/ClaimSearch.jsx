@@ -558,8 +558,13 @@ export default function ClaimSearch() {
 
                     <div className="text-right shrink-0">
                       <p className="text-sm font-bold text-primary">
-                        {formatCurrency(c.claim_amount)}
+                        {formatCurrency(
+                          c.workflow_type === "GIO_Approval"
+                            ? Number(c.final_approval_amount) || 0
+                            : Number(c.claim_amount) || 0,
+                        )}
                       </p>
+
                       {c.current_owner_name && (
                         <p className="text-[10px] text-muted-foreground">
                           {c.current_owner_name}

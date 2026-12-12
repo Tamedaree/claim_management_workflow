@@ -522,7 +522,9 @@ export default function AllClaims() {
       c.originating_office || "", // CD + GIO
       c.plate_number || "",
       (c.workflow_stage || "").replace(/_/g, " "),
-      c.claim_amount ?? "",
+      c.workflow_type === "GIO_Approval" && c.final_approval_amount != null
+        ? c.final_approval_amount
+        : (c.claim_amount ?? ""),
       (c.status || "").replace(/_/g, " "),
       c.priority || "",
       c.current_owner_name || c.current_approver_name || "—",
@@ -935,7 +937,12 @@ export default function AllClaims() {
                         )}
                       </TableCell>
                       <TableCell className="text-sm font-semibold text-right tabular-nums">
-                        {formatCurrency(claim.claim_amount)}
+                        {formatCurrency(
+                          claim.workflow_type === "GIO_Approval" &&
+                            claim.final_approval_amount != null
+                            ? claim.final_approval_amount
+                            : claim.claim_amount,
+                        )}
                       </TableCell>
                       <TableCell>
                         <Badge

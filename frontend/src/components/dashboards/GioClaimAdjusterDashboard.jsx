@@ -190,7 +190,7 @@ export default function GioClaimAdjusterDashboard() {
       c.claimant_name,
       c.insurance_type,
       (c.gio_case_reason || "").replace(/_/g, " "),
-      c.claim_amount,
+      Number(c.final_approval_amount) || 0,
       c.workflow_stage || "",
       c.status,
       c.priority,
@@ -316,7 +316,7 @@ export default function GioClaimAdjusterDashboard() {
                   </div>
                   <div className="flex items-center gap-3">
                     <span className="text-sm font-medium">
-                      {formatCurrency(claim.claim_amount)}
+                      {formatCurrency(Number(claim.final_approval_amount) || 0)}
                     </span>
                     <Badge
                       variant="secondary"
@@ -422,7 +422,7 @@ export default function GioClaimAdjusterDashboard() {
                       )}
                     </TableCell>
                     <TableCell className="text-sm font-semibold text-right">
-                      {formatCurrency(claim.claim_amount)}
+                      {formatCurrency(Number(claim.final_approval_amount) || 0)}
                     </TableCell>
                     <TableCell>
                       <Badge

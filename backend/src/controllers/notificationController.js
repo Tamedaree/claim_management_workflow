@@ -1,5 +1,6 @@
 import prisma from "../config/db.js";
 import ApiError from "../utils/ApiError.js";
+import { emitToUser } from "../config/socket.js";
 
 // @desc    Get notifications for current user
 // @route   GET /api/notifications
@@ -123,6 +124,7 @@ export const createNotification = async (req, res, next) => {
       throw new ApiError(400, "user_id, title and message are required");
     }
 
+    // Save notification in PostgreSQL first.
     const notification = await prisma.notification.create({
       data: {
         user_id,
@@ -133,6 +135,9 @@ export const createNotification = async (req, res, next) => {
         type: type || "general",
       },
     });
+
+    // Push the saved notification to the recipient in real time.
+    emitToUser(user_id, notification);
 
     res.status(201).json({
       success: true,
@@ -164,9 +169,17 @@ export const markAsRead = async (req, res, next) => {
       data: { is_read: true },
     });
 
+    const unreadCount = await prisma.notification.count({
+      where: {
+        user_id: req.user.id,
+        is_read: false,
+      },
+    });
+
     res.json({
       success: true,
       data: updated,
+      unreadCount,
     });
   } catch (error) {
     next(error);
@@ -188,6 +201,7 @@ export const markAllAsRead = async (req, res, next) => {
     res.json({
       success: true,
       message: "All notifications marked as read",
+      unreadCount: 0,
     });
   } catch (error) {
     next(error);

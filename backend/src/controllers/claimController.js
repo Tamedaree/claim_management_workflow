@@ -3,6 +3,11 @@ import ApiError from "../utils/ApiError.js";
 import { canActOnGioStage } from "../utils/gioAccess.js";
 import { upsertGarageByName } from "./garageController.js";
 import {
+  createQueuedNotification,
+  createQueuedNotifications,
+  emitQueuedNotifications,
+} from "../utils/realtimeNotifications.js";
+import {
   GIO_WORKFLOW_STAGES,
   GIO_CASE_REASONS,
   GIO_APPROVAL_TIER_STAGES,
@@ -267,6 +272,7 @@ export const createClaim = async (req, res, next) => {
       await upsertGarageByName(garageName);
     }
 
+    const pendingNotifications = [];
     const claim = await prisma.$transaction(async (tx) => {
       const created = await tx.claim.create({
         data: {
@@ -400,15 +406,13 @@ export const createClaim = async (req, res, next) => {
           });
 
           if (assigned_performer_id) {
-            await tx.notification.create({
-              data: {
-                user_id: assigned_performer_id,
-                claim_id: created.id,
-                claim_reference: created.claim_reference,
-                title: `New GIO task: ${created.claim_reference}`,
-                message: `${gio_case_reason.replace(/_/g, " ")} is ready at "${next.stage_name}"`,
-                type: "approval_required",
-              },
+            await createQueuedNotification(tx, pendingNotifications, {
+              user_id: assigned_performer_id,
+              claim_id: created.id,
+              claim_reference: created.claim_reference,
+              title: `New GIO task: ${created.claim_reference}`,
+              message: `${gio_case_reason.replace(/_/g, " ")} is ready at "${next.stage_name}"`,
+              type: "approval_required",
             });
           } else {
             const users = await tx.user.findMany({
@@ -417,8 +421,10 @@ export const createClaim = async (req, res, next) => {
               take: 10,
             });
             if (users.length) {
-              await tx.notification.createMany({
-                data: users.map((u) => ({
+              await createQueuedNotifications(
+                tx,
+                pendingNotifications,
+                users.map((u) => ({
                   user_id: u.id,
                   claim_id: created.id,
                   claim_reference: created.claim_reference,
@@ -426,7 +432,7 @@ export const createClaim = async (req, res, next) => {
                   message: `${gio_case_reason.replace(/_/g, " ")} needs action at "${next.stage_name}"`,
                   type: "approval_required",
                 })),
-              });
+              );
             }
           }
         }
@@ -440,7 +446,7 @@ export const createClaim = async (req, res, next) => {
         },
       });
     });
-
+    emitQueuedNotifications(pendingNotifications);
     res.status(201).json({ success: true, data: claim });
   } catch (error) {
     next(error);
@@ -511,6 +517,12 @@ export const updateClaim = async (req, res, next) => {
       body.final_approval_amount !== ""
     ) {
       body.final_approval_amount = Number(body.final_approval_amount);
+
+      // GIO only: synchronize the final approved amount
+      // into claim_amount in the database.
+      if (claim.workflow_type === "GIO_Approval") {
+        body.claim_amount = body.final_approval_amount;
+      }
     } else if (body.final_approval_amount === "") {
       body.final_approval_amount = null;
     }
@@ -734,6 +746,7 @@ function canActOnClaimDivisionStage(actorRole, stageRole) {
 // @desc    Complete current GIO workflow stage and open next
 // @route   POST /api/claims/:id/complete-stage
 export const completeStage = async (req, res, next) => {
+  const pendingNotifications = [];
   try {
     const {
       comments,
@@ -983,20 +996,20 @@ export const completeStage = async (req, res, next) => {
           },
         });
 
-        await tx.notification.create({
-          data: {
-            user_id: pathSwitch.assignee.id,
-            claim_id: claim.id,
-            claim_reference: claim.claim_reference,
-            title: `GIO case assigned: ${claim.claim_reference}`,
-            message:
-              "The Director assigned you as GIO Claim Manager. Please complete Manager Assignment.",
-            type: "approval_required",
-          },
+        await createQueuedNotification(tx, pendingNotifications, {
+          user_id: pathSwitch.assignee.id,
+          claim_id: claim.id,
+          claim_reference: claim.claim_reference,
+          title: `GIO case assigned: ${claim.claim_reference}`,
+          message:
+            "The Director assigned you as GIO Claim Manager. Please complete Manager Assignment.",
+          type: "approval_required",
         });
 
         return updated;
       });
+
+      emitQueuedNotifications(pendingNotifications);
 
       return res.json({
         success: true,
@@ -1230,20 +1243,19 @@ export const completeStage = async (req, res, next) => {
           },
         });
 
-        await tx.notification.create({
-          data: {
-            user_id: pathSwitch.assignee.id,
-            claim_id: claim.id,
-            claim_reference: claim.claim_reference,
-            title: `Claim Approval assigned: ${claim.claim_reference}`,
-            message: `The Director assigned you as Claim Manager. Please complete Manager Assignment.`,
-            type: "approval_required",
-          },
+        await createQueuedNotification(tx, pendingNotifications, {
+          user_id: pathSwitch.assignee.id,
+          claim_id: claim.id,
+          claim_reference: claim.claim_reference,
+          title: `Claim Approval assigned: ${claim.claim_reference}`,
+          message:
+            "The Director assigned you as Claim Manager. Please complete Manager Assignment.",
+          type: "approval_required",
         });
 
         return updated;
       });
-
+      emitQueuedNotifications(pendingNotifications);
       return res.json({
         success: true,
         message: "Claim Approval workflow activated successfully",
@@ -1405,17 +1417,15 @@ export const completeStage = async (req, res, next) => {
       });
 
       if (nextOwnerId) {
-        await tx.notification.create({
-          data: {
-            user_id: nextOwnerId,
-            claim_id: claim.id,
-            claim_reference: claim.claim_reference,
-            title: `GIO case assigned: ${claim.claim_reference}`,
-            message: `"${next.stage_name}" is assigned to you.${
-              assign_user_name ? ` Assigned by ${actorName}.` : ""
-            } Previous stage took ${daysTaken} day(s).`,
-            type: "approval_required",
-          },
+        await createQueuedNotification(tx, pendingNotifications, {
+          user_id: nextOwnerId,
+          claim_id: claim.id,
+          claim_reference: claim.claim_reference,
+          title: `GIO case assigned: ${claim.claim_reference}`,
+          message: `"${next.stage_name}" is assigned to you.${
+            assign_user_name ? ` Assigned by ${actorName}.` : ""
+          } Previous stage took ${daysTaken} day(s).`,
+          type: "approval_required",
         });
       } else {
         const users = await tx.user.findMany({
@@ -1428,8 +1438,10 @@ export const completeStage = async (req, res, next) => {
         });
 
         if (users.length) {
-          await tx.notification.createMany({
-            data: users.map((u) => ({
+          await createQueuedNotifications(
+            tx,
+            pendingNotifications,
+            users.map((u) => ({
               user_id: u.id,
               claim_id: claim.id,
               claim_reference: claim.claim_reference,
@@ -1437,12 +1449,14 @@ export const completeStage = async (req, res, next) => {
               message: `"${next.stage_name}" is now assigned. Previous stage took ${daysTaken} day(s).`,
               type: "approval_required",
             })),
-          });
+          );
         }
       }
 
       return updated;
     });
+
+    emitQueuedNotifications(pendingNotifications);
 
     res.json({
       success: true,
@@ -1455,6 +1469,7 @@ export const completeStage = async (req, res, next) => {
 };
 
 export const returnStage = async (req, res, next) => {
+  const pendingNotifications = [];
   try {
     const { comments, target_stage_order, target_stage_name } = req.body;
 
@@ -1598,21 +1613,19 @@ export const returnStage = async (req, res, next) => {
       });
 
       if (ownerId) {
-        await tx.notification.create({
-          data: {
-            user_id: ownerId,
-            claim_id: claim.id,
-            claim_reference: claim.claim_reference,
-            title: `Correction needed: ${claim.claim_reference}`,
-            message: `Returned to "${target.stage_name}": ${comments}`,
-            type: "claim_returned",
-          },
+        await createQueuedNotification(tx, pendingNotifications, {
+          user_id: ownerId,
+          claim_id: claim.id,
+          claim_reference: claim.claim_reference,
+          title: `Correction needed: ${claim.claim_reference}`,
+          message: `Returned to "${target.stage_name}": ${comments}`,
+          type: "claim_returned",
         });
       }
 
       return updated;
     });
-
+    emitQueuedNotifications(pendingNotifications);
     res.json({ success: true, data: result });
   } catch (error) {
     next(error);
@@ -1620,6 +1633,7 @@ export const returnStage = async (req, res, next) => {
 };
 
 export const resubmitStage = async (req, res, next) => {
+  const pendingNotifications = [];
   try {
     const { comments } = req.body;
 
@@ -1704,21 +1718,19 @@ export const resubmitStage = async (req, res, next) => {
       });
 
       if (ownerId) {
-        await tx.notification.create({
-          data: {
-            user_id: ownerId,
-            claim_id: claim.id,
-            claim_reference: claim.claim_reference,
-            title: `Resubmitted: ${claim.claim_reference}`,
-            message: `Continue at "${stage.stage_name}".`,
-            type: "approval_required",
-          },
+        await createQueuedNotification(tx, pendingNotifications, {
+          user_id: ownerId,
+          claim_id: claim.id,
+          claim_reference: claim.claim_reference,
+          title: `Resubmitted: ${claim.claim_reference}`,
+          message: `Continue at "${stage.stage_name}".`,
+          type: "approval_required",
         });
       }
 
       return updated;
     });
-
+    emitQueuedNotifications(pendingNotifications);
     res.json({ success: true, data: result });
   } catch (error) {
     next(error);

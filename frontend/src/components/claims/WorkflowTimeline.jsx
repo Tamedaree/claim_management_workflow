@@ -808,7 +808,10 @@ export default function WorkflowTimeline({ claim, user, onActivityUpdated }) {
     }
 
     if (isAdjusterAssignStage(stage.stage_name)) await loadAdjusters();
-    if (isPrincipalAssignStageName(stage.stage_name, stage.stage_order)) {
+    if (
+      isPrincipalAssignStageName(stage.stage_name, stage.stage_order) ||
+      isNewClaimPrincipalAssignmentStage(stage, claim)
+    ) {
       await loadPrincipals();
     }
     if (isManagerAssignStageName(stage.stage_name))
@@ -1128,14 +1131,29 @@ export default function WorkflowTimeline({ claim, user, onActivityUpdated }) {
     }
   };
 
+  const isNewClaimPrincipalAssignmentStage = (stage, claim) => {
+    return (
+      claim?.workflow_type === "Claim_Division" &&
+      claim?.registration_type === "New_Claim_Notification" &&
+      stage?.stage_name === "Claim Review & Assignment" &&
+      Number(stage?.stage_order) === 2
+    );
+  };
+
   const isAssignmentStage =
     actionModal?.stage && isAdjusterAssignStage(actionModal.stage.stage_name);
+
+  const isNewClaimPrincipalAssignStage =
+    !!actionModal?.stage &&
+    isNewClaimPrincipalAssignmentStage(actionModal.stage, claim);
+
   const isPrincipalAssignStage =
     !!actionModal?.stage &&
-    isPrincipalAssignStageName(
+    (isPrincipalAssignStageName(
       actionModal.stage.stage_name,
       actionModal.stage.stage_order,
-    );
+    ) ||
+      isNewClaimPrincipalAssignStage);
 
   const isManagerAssignStage =
     actionModal?.stage &&
@@ -1214,6 +1232,20 @@ export default function WorkflowTimeline({ claim, user, onActivityUpdated }) {
       toast({
         title: "Required field",
         description: "Please select a claim adjuster to assign.",
+        variant: "destructive",
+      });
+      return;
+    }
+
+    if (
+      actionModal.newStatus === "Completed" &&
+      isNewClaimPrincipalAssignStage &&
+      !selectedPrincipalId
+    ) {
+      toast({
+        title: "Principal of Claim required",
+        description:
+          "Please select a Principal of Claim before completing this stage.",
         variant: "destructive",
       });
       return;
@@ -1613,7 +1645,12 @@ export default function WorkflowTimeline({ claim, user, onActivityUpdated }) {
 
       await api.post("/claim-actions", {
         claim_id: claim.id,
-        action_type: prismaStatus === "Completed" ? "Approved" : "Comment",
+        action_type:
+          isNewClaimPrincipalAssignStage && prismaStatus === "Completed"
+            ? "Forwarded"
+            : prismaStatus === "Completed"
+              ? "Approved"
+              : "Comment",
         action_by_id: user.id,
         action_by_name: actorName,
         action_by_role: ROLE_LABELS[user.role] || user.role,
@@ -1683,6 +1720,88 @@ export default function WorkflowTimeline({ claim, user, onActivityUpdated }) {
         );
 
         const completedByRole = ROLE_LABELS[user.role] || user.role;
+
+        // New Claim Notification Stage 2:
+        // Assign the selected Principal of Claim to Stage 3.
+        if (isNewClaimPrincipalAssignStage && selectedPrincipalId) {
+          const principal = principals.find(
+            (p) => p.id === selectedPrincipalId,
+          );
+
+          if (!principal) {
+            throw new Error("Selected Principal of Claim was not found.");
+          }
+
+          const principalName = principal.full_name || principal.email || "";
+
+          if (!nextStage) {
+            throw new Error("Next workflow stage was not found.");
+          }
+
+          // Update the claim's current owner to the selected Principal.
+          await api.put(`/claims/${claim.id}`, {
+            workflow_stage: nextStage.stage_name,
+            workflow_stage_order: nextStage.stage_order,
+            current_owner_id: principal.id,
+            current_owner_name: principalName,
+            current_department: nextStage.department || stage.department,
+            current_approver_role: toCurrentApproverRole(
+              nextStage.responsible_role,
+            ),
+            ...(!claimHasFinalStatus && { status: mappedStatus }),
+            ...(claimAmountFromBids != null && {
+              claim_amount: claimAmountFromBids,
+            }),
+          });
+
+          // Assign the next stage to this exact Principal.
+          const nextActivity = getActivityForStage(nextStage);
+
+          const principalAssignment = {
+            responsible_role: nextStage.responsible_role,
+            responsible_user_id: principal.id,
+            responsible_user_name: principalName,
+            department: nextStage.department,
+          };
+
+          if (nextActivity) {
+            const nextActivityStatus = toDisplayStatus(nextActivity.status);
+
+            // Preserve completed or skipped history.
+            if (
+              nextActivityStatus !== "Completed" &&
+              nextActivityStatus !== "Skipped"
+            ) {
+              await api.put(
+                `/claim-activities/${nextActivity.id}`,
+                principalAssignment,
+              );
+            }
+          } else {
+            await api.post("/claim-activities", {
+              claim_id: claim.id,
+              claim_reference: claim.claim_reference,
+              stage_name: nextStage.stage_name,
+              stage_order: nextStage.stage_order,
+              status: "Pending",
+              ...principalAssignment,
+            });
+          }
+
+          // Notify the selected Principal.
+          try {
+            await api.post("/notifications", {
+              user_id: principal.id,
+              claim_id: claim.id,
+              claim_reference: claim.claim_reference,
+              title: `New Claim Assigned: ${claim.claim_reference}`,
+              message: `${actorName} assigned claim ${claim.claim_reference} to you as Principal of Claim. Please review and assign a Claim Adjuster.`,
+              type: "approval_required",
+            });
+          } catch (notificationError) {
+            console.error("Principal notification failed:", notificationError);
+          }
+        }
 
         // Assignment stages: owner becomes selected principal / adjuster
         if (isAssignmentStage && selectedAdjusterId) {
@@ -2144,7 +2263,8 @@ export default function WorkflowTimeline({ claim, user, onActivityUpdated }) {
                             )}
                           </div>
                         )}
-                      {isPrincipalAssignStageName(stage.stage_name) &&
+                      {(isPrincipalAssignStageName(stage.stage_name) ||
+                        isNewClaimPrincipalAssignmentStage(stage, claim)) &&
                         activity?.registration_data
                           ?.principal_of_claim_name && (
                           <div className="mt-2 p-2 bg-muted/30 rounded-md text-[10px]">

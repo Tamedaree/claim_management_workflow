@@ -15,6 +15,8 @@ import api from "@/api/api";
 import { ROLE_LABELS } from "@/lib/roleConfig";
 import ThemeToggle from "@/components/theme/ThemeToggle";
 import { useAuth } from "@/lib/AuthContext";
+import { getNotificationSocket } from "@/lib/socket";
+import { disconnectNotificationSocket } from "@/lib/socket";
 
 const API_ORIGIN = import.meta.env.VITE_API_ORIGIN || "";
 
@@ -95,17 +97,58 @@ export default function TopBar({ user, onMenuClick }) {
   useEffect(() => {
     if (!user?.id) return;
 
+    let cancelled = false;
+    const receivedNotificationIds = new Set();
+
     const loadUnreadNotifications = async () => {
       try {
         const res = await api.get("/notifications?is_read=false");
         const data = res.data?.data ?? res.data ?? [];
-        setUnreadCount(Array.isArray(data) ? data.length : 0);
+
+        if (!cancelled) {
+          setUnreadCount(Array.isArray(data) ? data.length : 0);
+        }
       } catch (error) {
         console.error("Failed to load notifications:", error);
       }
     };
 
     loadUnreadNotifications();
+
+    const socket = getNotificationSocket();
+
+    const handleNewNotification = (notification) => {
+      if (!notification?.id || cancelled) return;
+      if (receivedNotificationIds.has(notification.id)) return;
+
+      receivedNotificationIds.add(notification.id);
+
+      if (!notification.is_read) {
+        setUnreadCount((previous) => previous + 1);
+      }
+    };
+
+    socket?.on("notification:new", handleNewNotification);
+
+    const handleUnreadCountChange = (event) => {
+      setUnreadCount(event.detail);
+    };
+
+    window.addEventListener(
+      "notifications:unread-count",
+      handleUnreadCountChange,
+    );
+
+    return () => {
+      cancelled = true;
+
+      socket?.off("notification:new", handleNewNotification);
+
+      window.removeEventListener(
+        "notifications:unread-count",
+        handleUnreadCountChange,
+      );
+    };
   }, [user?.id]);
 
   useEffect(() => {
@@ -119,6 +162,7 @@ export default function TopBar({ user, onMenuClick }) {
   }, []);
 
   const handleLogout = () => {
+    disconnectNotificationSocket();
     localStorage.removeItem("token");
     localStorage.removeItem("user");
     window.location.href = "/login";

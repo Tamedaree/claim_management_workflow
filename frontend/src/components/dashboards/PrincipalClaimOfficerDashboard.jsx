@@ -133,27 +133,50 @@ export default function PrincipalClaimOfficerDashboard() {
   const showingFrom = filtered.length === 0 ? 0 : startIdx + 1;
   const showingTo = Math.min(startIdx + PAGE_SIZE, filtered.length);
 
-  const pendingClaims = claimsVisible.filter(
-    (c) =>
-      !["Approved", "Rejected", "Claim_Closed", "Closed"].includes(c.status),
+  const CLOSED_KPI_STATUSES = new Set([
+    "Claim_Closed",
+    "Closed",
+    "Completed",
+    "Approved",
+    "Rejected",
+  ]);
+
+  const IN_PROGRESS_STATUSES = new Set([
+    // Legacy statuses
+    "Submitted",
+    "Under_Review",
+    "Escalated",
+
+    // Claim Division statuses
+    "Claim_Registered",
+    "Assigned_to_Claim_Adjuster",
+    "Assigned_to_Principal_of_Claim",
+    "Underwriting_Verification",
+    "Survey_in_Progress",
+    "Principal_Review_Pending",
+    "Bid_Tender_in_Progress",
+    "Work_Order_Approved",
+    "Payment_Preparation",
+    "Payment_Approved",
+  ]);
+
+  const isClosedForKPI = (claim) =>
+    CLOSED_KPI_STATUSES.has(claim?.status) || Boolean(claim?.closure_date);
+
+  const totalClaims = claimsVisible.length;
+
+  const inProgress = claimsVisible.filter(
+    (claim) =>
+      !isClosedForKPI(claim) && IN_PROGRESS_STATUSES.has(claim?.status),
   );
 
-  const overdueClaims = claimsVisible.filter((c) => isClaimOverdue(c));
+  const pendingClaims = claimsVisible.filter(
+    (claim) =>
+      !isClosedForKPI(claim) && !IN_PROGRESS_STATUSES.has(claim?.status),
+  );
 
-  const inProgress = claimsVisible.filter((c) =>
-    [
-      "Submitted",
-      "Under_Review",
-      "Escalated",
-      "Notification_Received",
-      "Claim_Registered",
-      "Pending_Assignment",
-      "Assigned_to_Principal_of_Claim",
-      "Assigned_to_Claim_Adjuster",
-      "Underwriting_Verification",
-      "Survey_in_Progress",
-      "Principal_Review_Pending",
-    ].includes(c.status),
+  const overdueClaims = claimsVisible.filter(
+    (claim) => !isClosedForKPI(claim) && isClaimOverdue(claim),
   );
 
   if (loading) {
@@ -183,7 +206,7 @@ export default function PrincipalClaimOfficerDashboard() {
         {[
           {
             label: "Total Claims",
-            value: claimsVisible.length,
+            value: totalClaims,
             icon: FileText,
             color: "text-blue-600 bg-blue-50",
           },

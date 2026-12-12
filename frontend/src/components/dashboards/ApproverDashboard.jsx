@@ -249,15 +249,21 @@ export default function ApproverDashboard() {
   const claimDivisionClaims = allClaims.filter(isClaimDivision);
   const gioClaims = allClaims.filter(isGio);
   const totalAmount = allClaims.reduce(
-    (sum, c) => sum + (c.claim_amount || 0),
+    (sum, c) =>
+      sum +
+      (isGio(c)
+        ? Number(c.final_approval_amount) || 0
+        : Number(c.claim_amount) || 0),
     0,
   );
+
   const claimDivisionAmount = claimDivisionClaims.reduce(
-    (sum, c) => sum + (c.claim_amount || 0),
+    (sum, c) => sum + (Number(c.claim_amount) || 0),
     0,
   );
+
   const gioAmount = gioClaims.reduce(
-    (sum, c) => sum + (c.claim_amount || 0),
+    (sum, c) => sum + (Number(c.final_approval_amount) || 0),
     0,
   );
 
@@ -466,7 +472,11 @@ export default function ApproverDashboard() {
                         </div>
                         <p className="text-xs text-muted-foreground">
                           {claim.claimant_name} · {claim.insurance_type} ·{" "}
-                          {formatCurrency(claim.claim_amount)}
+                          {formatCurrency(
+                            isGio(claim)
+                              ? Number(claim.final_approval_amount) || 0
+                              : Number(claim.claim_amount) || 0,
+                          )}
                           {claim.workflow_stage
                             ? ` · ${claim.workflow_stage}`
                             : ""}
