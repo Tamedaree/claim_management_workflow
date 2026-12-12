@@ -45,13 +45,71 @@ const PHONE_RE = /^\+?[0-9\s\-()]{7,20}$/;
 const NAME_RE = /^[A-Za-z\s.'-]{2,}$/;
 
 // eslint-disable-next-line react-refresh/only-export-components
-export function generatePassword(length = 12) {
-  const chars = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789!@#$%";
-  let pwd = "";
-  for (let i = 0; i < length; i++) {
-    pwd += chars[Math.floor(Math.random() * chars.length)];
+export function generatePassword(length = 14) {
+  const uppercase = "ABCDEFGHJKLMNPQRSTUVWXYZ";
+  const lowercase = "abcdefghijkmnopqrstuvwxyz";
+  const numbers = "23456789";
+  const special = "!@#$%&*";
+
+  const all = uppercase + lowercase + numbers + special;
+
+  const randomChar = (chars) => {
+    const values = new Uint32Array(1);
+    crypto.getRandomValues(values);
+    return chars[values[0] % chars.length];
+  };
+
+  const hasSequentialChars = (password) => {
+    const value = password.toLowerCase();
+    const sequences = [
+      "abcdefghijklmnopqrstuvwxyz",
+      "zyxwvutsrqponmlkjihgfedcba",
+      "0123456789",
+      "9876543210",
+      "qwertyuiop",
+      "asdfghjkl",
+      "zxcvbnm",
+    ];
+
+    return sequences.some((sequence) => {
+      for (let i = 0; i <= sequence.length - 4; i++) {
+        if (value.includes(sequence.slice(i, i + 4))) return true;
+      }
+      return false;
+    });
+  };
+
+  for (let attempt = 0; attempt < 100; attempt++) {
+    const chars = [
+      randomChar(uppercase),
+      randomChar(lowercase),
+      randomChar(numbers),
+      randomChar(special),
+    ];
+
+    while (chars.length < Math.max(10, length)) {
+      chars.push(randomChar(all));
+    }
+
+    // Shuffle
+    for (let i = chars.length - 1; i > 0; i--) {
+      const j = crypto.getRandomValues(new Uint32Array(1))[0] % (i + 1);
+      [chars[i], chars[j]] = [chars[j], chars[i]];
+    }
+
+    const password = chars.join("");
+
+    if (
+      !/(.)\1{2,}/.test(password) &&
+      !hasSequentialChars(password) &&
+      !/^\d{6,}$/.test(password) &&
+      !/^[a-z]+$/i.test(password)
+    ) {
+      return password;
+    }
   }
-  return pwd;
+
+  throw new Error("Unable to generate a compliant password.");
 }
 
 async function validate(form, isEdit, initialId) {
