@@ -35,7 +35,6 @@ import {
   Search,
   Eye,
   Pencil,
-  Trash2,
   Clock,
   CheckCircle2,
   Wrench,
@@ -465,15 +464,6 @@ export default function GioClaimAdjusterDashboard() {
                           onClick={() => setEditClaim(claim)}
                         >
                           <Pencil className="w-4 h-4" />
-                        </Button>
-                        <Button
-                          size="icon"
-                          variant="ghost"
-                          className="h-8 w-8 text-red-600 hover:text-red-700"
-                          title="Delete"
-                          onClick={() => setDeleteClaim(claim)}
-                        >
-                          <Trash2 className="w-4 h-4" />
                         </Button>
                       </div>
                     </TableCell>

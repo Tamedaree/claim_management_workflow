@@ -520,8 +520,13 @@ export const updateClaim = async (req, res, next) => {
 
       // GIO only: synchronize the final approved amount
       // into claim_amount in the database.
-      if (claim.workflow_type === "GIO_Approval") {
-        body.claim_amount = body.final_approval_amount;
+      if (
+        body.final_approval_amount !== undefined &&
+        body.final_approval_amount !== null &&
+        body.final_approval_amount !== ""
+      ) {
+        body.final_approval_amount = Number(body.final_approval_amount);
+        // Do NOT copy into claim_amount — claim_amount stays reserved / registered amount
       }
     } else if (body.final_approval_amount === "") {
       body.final_approval_amount = null;

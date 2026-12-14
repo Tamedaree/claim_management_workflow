@@ -149,3 +149,34 @@ export function buildGioPerformance(claims = []) {
     byType: m.byType,
   };
 }
+
+export function gioAmountRow(c) {
+  const reserved = Number(c.claim_amount) || 0; // reserved at registration
+
+  const finalAmt =
+    c.final_approval_amount != null && c.final_approval_amount !== ""
+      ? Number(c.final_approval_amount)
+      : reserved; // not finalized yet
+
+  return {
+    id: c.id,
+    claim_reference: c.claim_reference || "—",
+    claim_number: c.claim_number || "—",
+    policy_number: c.policy_number || "—",
+    insured: c.claimant_name || "—",
+    originating_office: c.originating_office || "—",
+    responsible:
+      c.current_owner_name ||
+      (c.current_approver_role && c.current_approver_role !== "None"
+        ? String(c.current_approver_role).replace(/_/g, " ")
+        : "—"),
+    reserved_claim_amount: reserved,
+    final_approved_amount: finalAmt,
+    difference_amount: finalAmt - reserved,
+    remarks: c.remarks?.trim() ? c.remarks : "—",
+  };
+}
+
+export function buildGioAmountVarianceRows(claims = []) {
+  return claims.map(gioAmountRow);
+}

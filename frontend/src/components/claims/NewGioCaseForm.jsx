@@ -247,53 +247,58 @@ function recomputeAdditionalApproved(formOrPartial) {
 
 function buildPayload(form) {
   const yes = (v) => v === "yes";
+
   const prevParsed = parseClaimAmount(form.previous_claim_amount);
   const addParsed = parseClaimAmount(form.additional_approval_amount);
   const claimParsed = parseClaimAmount(form.claim_amount);
-  const approvedParsed = parseClaimAmount(form.additional_approved_amount);
+  const finalParsed = parseClaimAmount(form.final_approval_amount);
 
   const previous = prevParsed.ok ? prevParsed.value : 0;
   const additional = addParsed.ok ? addParsed.value : 0;
 
-  // Prefer explicit additional_approved, else previous + additional, else claim_amount
-  let combined = 0;
-  if (approvedParsed.ok && approvedParsed.value > 0) {
-    combined = approvedParsed.value;
-  } else if (previous > 0 || additional > 0) {
-    combined = previous + additional;
-  } else if (claimParsed.ok) {
-    combined = claimParsed.value;
-  }
+  // Additional approved amount = previous + new additional approval
+  const additionalApproved =
+    previous + additional > 0 ? previous + additional : null;
+
+  // Keep reserved claim amount independent
+  const reservedAmount = claimParsed.ok ? claimParsed.value : 0;
+
+  // Keep final approval amount independent
+  const finalApprovalAmount = finalParsed.ok ? finalParsed.value : null;
 
   return {
     ...form,
+
     garage_name: form.garage_name?.trim() || null,
+
     is_recovery: yes(form.is_recovery),
     is_subrogation: yes(form.is_subrogation),
     is_reinsurance: yes(form.is_reinsurance),
     is_rebid: yes(form.is_rebid),
     has_independent_assessor: yes(form.has_independent_assessor),
-    claim_amount: combined,
-    final_approval_amount:
-      form.final_approval_amount !== "" && form.final_approval_amount != null
-        ? parseClaimAmount(form.final_approval_amount).ok
-          ? parseClaimAmount(form.final_approval_amount).value
-          : combined || null
-        : combined || null,
+
+    // Independent amounts
+    claim_amount: reservedAmount,
+    final_approval_amount: finalApprovalAmount,
+
     rebid_participating_garages: yes(form.is_rebid)
       ? form.rebid_participating_garages
           .split(",")
           .map((s) => s.trim())
           .filter(Boolean)
       : [],
+
     rebid_winner_garage: yes(form.is_rebid)
       ? form.rebid_winner_garage || null
       : null,
+
     independent_assessor_name: yes(form.has_independent_assessor)
       ? form.independent_assessor_name || null
       : null,
+
     motor_vehicle_type:
       form.insurance_type === "Motor" ? form.motor_vehicle_type || null : null,
+
     registration_data: {
       third_party_recovery: yes(form.is_recovery)
         ? {
@@ -303,6 +308,7 @@ function buildPayload(form) {
             responsible_party_details: form.responsible_party_details,
           }
         : null,
+
       subrogation: yes(form.is_subrogation)
         ? {
             subrogation_against: form.subrogation_against,
@@ -311,6 +317,7 @@ function buildPayload(form) {
             subrogation_description: form.subrogation_description,
           }
         : null,
+
       reinsurance: yes(form.is_reinsurance)
         ? {
             reinsurer_name: form.reinsurer_name,
@@ -319,16 +326,17 @@ function buildPayload(form) {
             recoverable_amount: parseFloat(form.recoverable_amount) || 0,
           }
         : null,
-      // Re-open audit
+
+      // Re-open audit information
       reopen_from_closed: previous > 0,
       previous_claim_amount: previous || null,
       additional_approval_amount: additional || null,
-      additional_approved_amount: combined || null,
+      additional_approved_amount: additionalApproved,
+
       received_reference_number: form.received_reference_number || null,
     },
   };
 }
-
 const INITIAL = () => ({
   claim_reference: generateGioReference(),
   claim_number: "",
@@ -400,17 +408,17 @@ export default function NewGioCaseForm({ user }) {
   const set = (key, value) => {
     setForm((p) => {
       const next = { ...p, [key]: value };
+
       if (
         key === "additional_approval_amount" ||
         key === "previous_claim_amount"
       ) {
         next.additional_approved_amount = recomputeAdditionalApproved(next);
-        if (next.additional_approved_amount !== "") {
-          next.claim_amount = next.additional_approved_amount;
-        }
       }
+
       return next;
     });
+
     setErrors((p) => {
       if (!p[key]) return p;
       const next = { ...p };
@@ -418,7 +426,6 @@ export default function NewGioCaseForm({ user }) {
       return next;
     });
   };
-
   const offices = useMemo(
     () => officeListForType(form.originating_office_type),
     [form.originating_office_type],

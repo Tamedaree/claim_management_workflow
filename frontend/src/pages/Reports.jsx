@@ -59,6 +59,7 @@ import {
 import {
   buildGioMonitoring,
   buildGioPerformance,
+  buildGioAmountVarianceRows,
 } from "@/lib/gioReportMetrics";
 
 const PAGE_SIZE = 10;
@@ -290,6 +291,8 @@ export default function Reports() {
   const [daSortKey, setDaSortKey] = useState("claim_reference");
   const [daSortDir, setDaSortDir] = useState("asc");
   const [daPage, setDaPage] = useState(1);
+  const [gioAmountPage, setGioAmountPage] = useState(1);
+  const [gioLinkedPage, setGioLinkedPage] = useState(1);
 
   useEffect(() => {
     let cancelled = false;
@@ -340,10 +343,14 @@ export default function Reports() {
 
   const effectiveReportType =
     stream === "GIO_Approval"
-      ? reportType === "gio_performance"
-        ? "gio_performance"
+      ? ["gio_monitoring", "gio_performance", "gio_amount_variance"].includes(
+          reportType,
+        )
+        ? reportType
         : "gio_monitoring"
-      : reportType === "gio_monitoring" || reportType === "gio_performance"
+      : reportType === "gio_monitoring" ||
+          reportType === "gio_performance" ||
+          reportType === "gio_amount_variance"
         ? "tracking"
         : reportType;
 
@@ -377,6 +384,11 @@ export default function Reports() {
     [gioClaims],
   );
 
+  const gioAmountRows = useMemo(
+    () => buildGioAmountVarianceRows(gioClaims),
+    [gioClaims],
+  );
+
   const LINK_FLAG_OPTIONS = [
     { value: "recovery", label: "Third party recovery", field: "is_recovery" },
     { value: "subrogation", label: "Subrogation", field: "is_subrogation" },
@@ -385,11 +397,6 @@ export default function Reports() {
 
   const linkMeta =
     LINK_FLAG_OPTIONS.find((o) => o.value === linkFlag) || LINK_FLAG_OPTIONS[0];
-
-  const linkYesCount = useMemo(
-    () => gioClaims.filter((c) => !!c[linkMeta.field]).length,
-    [gioClaims, linkMeta.field],
-  );
 
   const streamClaimIds = useMemo(
     () => new Set(filtered.map((c) => c.id)),
@@ -651,15 +658,61 @@ export default function Reports() {
     return filtered
       .filter((c) => !!c[linkMeta.field])
       .map((c) => ({
-        claim_reference: c.claim_reference,
-        insured: c.claimant_name,
-        status: c.status,
+        id: c.id,
+        claim_reference: c.claim_reference || "—",
+        claim_number: c.claim_number || "—",
+        plate_number:
+          c.plate_number ||
+          c.vehicle_plate_number ||
+          c.registration_data?.plate_number ||
+          "—",
+        insured: c.claimant_name || "—",
+        originating_office: c.originating_office || "—",
+        status: c.status || "—",
+
         amount:
           (c.workflow_type || "Claim_Division") === "GIO_Approval"
             ? Number(c.final_approval_amount) || 0
             : Number(c.claim_amount) || 0,
       }));
   }, [filtered, linkMeta.field]);
+
+  const gioLinkedClaimRows = useMemo(() => {
+    return gioClaims
+      .filter((c) => Boolean(c[linkMeta.field]))
+      .map((c) => ({
+        id: c.id,
+        claim_reference: c.claim_reference || "—",
+        claim_number: c.claim_number || "—",
+        plate_number:
+          c.plate_number ||
+          c.vehicle_plate_number ||
+          c.registration_data?.plate_number ||
+          "—",
+        insured: c.claimant_name || "—",
+        originating_office: c.originating_office || "—",
+        status: c.status || "—",
+      }));
+  }, [gioClaims, linkMeta.field]);
+
+  const GIO_LINKED_PAGE_SIZE = 10;
+
+  const gioLinkedTotalPages = Math.max(
+    1,
+    Math.ceil(gioLinkedClaimRows.length / GIO_LINKED_PAGE_SIZE),
+  );
+
+  const gioLinkedSafePage = Math.min(
+    Math.max(1, gioLinkedPage),
+    gioLinkedTotalPages,
+  );
+
+  const gioLinkedStartIdx = (gioLinkedSafePage - 1) * GIO_LINKED_PAGE_SIZE;
+
+  const paginatedGioLinkedRows = gioLinkedClaimRows.slice(
+    gioLinkedStartIdx,
+    gioLinkedStartIdx + GIO_LINKED_PAGE_SIZE,
+  );
 
   const damageAssessmentRows = useMemo(
     () => buildDamageAssessmentRows(filtered, streamActivities),
@@ -755,8 +808,10 @@ export default function Reports() {
         ? "GIO Claim & Approval Monitoring"
         : effectiveReportType === "gio_performance"
           ? "GIO Approval Performance"
-          : REPORT_TYPES.find((r) => r.value === effectiveReportType)?.label ||
-            "Report";
+          : effectiveReportType === "gio_amount_variance"
+            ? "GIO Amount Variance"
+            : REPORT_TYPES.find((r) => r.value === effectiveReportType)
+                ?.label || "Report";
 
   // ---- Generic export: builds a table from whatever report is active ----
   function getExportTable() {
@@ -864,28 +919,36 @@ export default function Reports() {
             String(r.stage_status).replace(/_/g, " "),
           ]),
         };
+
       case "gio_monitoring":
         return {
           headers: [
             "Claim Ref",
             "Claim Number",
             "Insured",
-            "Case reason",
-            "Insurance type",
+            "Case Reason",
+            "Insurance Type",
             "Originating Office Type",
             "Originating Office",
+            "Claim Amount (ETB)",
             "Final Claim Amount (ETB)",
             "Additional Approved Claim Amount (ETB)",
             "Difference (ETB)",
-            "Final payment / approval amount (ETB)",
-            "Recovery links",
+            "Final Payment / Approval Amount (ETB)",
+            "Recovery Links",
             "Completed",
             "Rejected",
             "Returned",
-            "In progress",
+            "In Progress",
+            "Reserved Claim Amount (ETB)",
+            "Final Approved Amount (ETB)",
+            "Difference Amount (ETB)",
+            "Remarks",
           ],
+
           rows: gioClaims.map((c) => {
             const reasonKey = c.gio_case_reason || "";
+
             const reasonLabel =
               gioMonitoring.byType.find((r) => r.reason === reasonKey)?.label ||
               String(reasonKey).replace(/_/g, " ") ||
@@ -896,27 +959,31 @@ export default function Reports() {
               ["Claim_Closed", "Closed", "Completed", "Approved"].includes(
                 c.status,
               );
+
             const rejected = c.status === "Rejected";
+
             const returned = [
               "Returned_for_Correction",
               "Returned_to_Originating_Office",
               "Additional_Info_Requested",
               "Returned",
             ].includes(c.status);
+
             const inProgress = !completed && !rejected && !returned;
 
             const rd = c.registration_data || {};
 
-            // Final Claim Amount = original / previous approved amount
+            // Original / previous approved claim amount
             const finalClaimAmount =
               rd.previous_claim_amount != null &&
               rd.previous_claim_amount !== ""
                 ? Number(rd.previous_claim_amount)
-                : c.final_approval_amount != null
+                : c.final_approval_amount != null &&
+                    c.final_approval_amount !== ""
                   ? Number(c.final_approval_amount)
                   : Number(c.claim_amount) || 0;
 
-            // Additional Approved = previous + new additional (or current claim amount if reopen)
+            // Additional approved claim amount
             const additionalApproved =
               rd.additional_approved_amount != null &&
               rd.additional_approved_amount !== ""
@@ -924,10 +991,12 @@ export default function Reports() {
                 : rd.additional_approval_amount != null &&
                     rd.additional_approval_amount !== ""
                   ? finalClaimAmount + Number(rd.additional_approval_amount)
-                  : Number(c.claim_amount) || 0;
+                  : 0;
 
-            // Difference = Additional Approved − Final Claim Amount
-            const difference = additionalApproved - finalClaimAmount;
+            const difference =
+              additionalApproved > 0
+                ? additionalApproved - finalClaimAmount
+                : 0;
 
             const pay =
               rd.final_payment_amount ?? c.final_approval_amount ?? "";
@@ -941,26 +1010,46 @@ export default function Reports() {
                 .filter(Boolean)
                 .join(", ") || "—";
 
+            // Reserved claim amount
+            const reserved = Number(c.claim_amount) || 0;
+
+            // Final approved amount (independent of reserved amount)
+            const finalApproved =
+              c.final_approval_amount != null && c.final_approval_amount !== ""
+                ? Number(c.final_approval_amount)
+                : reserved;
+
+            // Difference between final approved and reserved amounts
+            const differenceAmount = finalApproved - reserved;
+
+            const remarks = c.remarks?.trim() ? c.remarks : "—";
+
             return [
-              c.claim_reference || "N/A",
-              c.claim_number || "—",
-              c.claimant_name || "—",
-              reasonLabel,
-              c.insurance_type || "—",
-              String(c.originating_office_type || "—").replace(/_/g, " "),
-              c.originating_office || "—",
-              finalClaimAmount,
-              additionalApproved,
-              difference,
-              pay !== "" && pay != null ? Number(pay) : "",
-              recoveryLinks,
-              completed ? 1 : 0,
-              rejected ? 1 : 0,
-              returned ? 1 : 0,
-              inProgress ? 1 : 0,
+              c.claim_reference || "N/A", // 1
+              c.claim_number || "—", // 2
+              c.claimant_name || "—", // 3
+              reasonLabel, // 4
+              c.insurance_type || "—", // 5
+              String(c.originating_office_type || "—").replace(/_/g, " "), // 6
+              c.originating_office || "—", // 7
+              Number(c.claim_amount) || 0, // 8
+              finalClaimAmount, // 9
+              additionalApproved, // 10
+              difference, // 11
+              pay !== "" && pay != null ? Number(pay) : "", // 12
+              recoveryLinks, // 13
+              completed ? 1 : 0, // 14
+              rejected ? 1 : 0, // 15
+              returned ? 1 : 0, // 16
+              inProgress ? 1 : 0, // 17
+              reserved, // 18
+              finalApproved, // 19
+              differenceAmount, // 20
+              remarks, // 21
             ];
           }),
         };
+
       case "pending":
       case "tracking":
       default:
@@ -1220,6 +1309,31 @@ export default function Reports() {
     );
   };
 
+  const gioAmountTotalPages = Math.max(
+    1,
+    Math.ceil(gioAmountRows.length / PAGE_SIZE),
+  );
+
+  const gioAmountSafePage = Math.min(
+    Math.max(1, gioAmountPage),
+    gioAmountTotalPages,
+  );
+
+  const gioAmountStartIdx = (gioAmountSafePage - 1) * PAGE_SIZE;
+
+  const paginatedGioAmountRows = gioAmountRows.slice(
+    gioAmountStartIdx,
+    gioAmountStartIdx + PAGE_SIZE,
+  );
+
+  const gioAmountShowingFrom =
+    gioAmountRows.length === 0 ? 0 : gioAmountStartIdx + 1;
+
+  const gioAmountShowingTo = Math.min(
+    gioAmountStartIdx + PAGE_SIZE,
+    gioAmountRows.length,
+  );
+
   if (loading) {
     return (
       <div className="flex items-center justify-center h-64">
@@ -1274,6 +1388,9 @@ export default function Reports() {
                 onClick={() => {
                   setStreamChoice(t.value);
                   setPage(1);
+                  setDaPage(1);
+                  setGioAmountPage(1);
+                  setGioLinkedPage(1);
                   if (t.value === "GIO_Approval") {
                     setReportType("gio_monitoring");
                   } else {
@@ -1303,6 +1420,8 @@ export default function Reports() {
             setDaVehicleFilter(v);
             setDaPage(1);
             setPage(1);
+            setGioAmountPage(1);
+            setGioLinkedPage(1);
           }}
         >
           <SelectTrigger className="w-44">
@@ -1410,6 +1529,18 @@ export default function Reports() {
           >
             Approval Performance
           </Button>
+          <Button
+            size="sm"
+            variant={
+              reportType === "gio_amount_variance" ? "default" : "outline"
+            }
+            onClick={() => {
+              setReportType("gio_amount_variance");
+              setGioAmountPage(1);
+            }}
+          >
+            Amount Variance
+          </Button>
         </div>
       )}
 
@@ -1513,40 +1644,289 @@ export default function Reports() {
               </CardContent>
             </Card>
           ))}
-          <div className="flex flex-wrap items-end gap-3">
-            <div className="space-y-1.5 min-w-[220px]">
-              <p className="text-[10px] uppercase text-muted-foreground">
-                Recovery / link type
-              </p>
-              <Select value={linkFlag} onValueChange={setLinkFlag}>
-                <SelectTrigger className="h-9">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {LINK_FLAG_OPTIONS.map((o) => (
-                    <SelectItem key={o.value} value={o.value}>
-                      {o.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+
+          <div className="space-y-4 col-span-2 md:col-span-4">
+            <div className="flex flex-wrap items-end gap-3">
+              <div className="space-y-1.5 min-w-[220px]">
+                <p className="text-[10px] uppercase text-muted-foreground">
+                  Recovery / link type
+                </p>
+
+                <Select
+                  value={linkFlag}
+                  onValueChange={(value) => {
+                    setLinkFlag(value);
+                    setGioLinkedPage(1);
+                  }}
+                >
+                  <SelectTrigger className="h-9">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {LINK_FLAG_OPTIONS.map((o) => (
+                      <SelectItem key={o.value} value={o.value}>
+                        {o.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+
+              <Card className="border-0 shadow-sm flex-1 min-w-[160px]">
+                <CardContent className="p-4">
+                  <p className="text-[10px] uppercase text-muted-foreground">
+                    {linkMeta.label} — Yes
+                  </p>
+                  <p className="text-2xl font-bold tabular-nums">
+                    {gioLinkedClaimRows.length}
+                  </p>
+                  <p className="text-[10px] text-muted-foreground">
+                    of {gioClaims.length} GIO claims
+                  </p>
+                </CardContent>
+              </Card>
             </div>
 
-            <Card className="border-0 shadow-sm flex-1 min-w-[160px]">
-              <CardContent className="p-4">
-                <p className="text-[10px] uppercase text-muted-foreground">
-                  {linkMeta.label} — Yes
+            <Card className="border-0 shadow-sm">
+              <CardHeader className="pb-2">
+                <CardTitle className="text-sm">
+                  Claims with {linkMeta.label}
+                </CardTitle>
+                <p className="text-xs text-muted-foreground">
+                  List of claims marked Yes for {linkMeta.label.toLowerCase()}.
                 </p>
-                <p className="text-2xl font-bold tabular-nums">
-                  {linkYesCount}
-                </p>
-                <p className="text-[10px] text-muted-foreground">
-                  of {gioClaims.length} GIO claims
-                </p>
+              </CardHeader>
+
+              <CardContent className="overflow-x-auto">
+                {gioLinkedClaimRows.length === 0 ? (
+                  <p className="text-sm text-muted-foreground text-center py-8">
+                    No claims found for {linkMeta.label}.
+                  </p>
+                ) : (
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead className="text-xs">
+                          Claim Reference
+                        </TableHead>
+                        <TableHead className="text-xs">Claim Number</TableHead>
+                        <TableHead className="text-xs">Plate Number</TableHead>
+                        <TableHead className="text-xs">Insured</TableHead>
+                        <TableHead className="text-xs">
+                          Originating Office
+                        </TableHead>
+                        <TableHead className="text-xs">Status</TableHead>
+                      </TableRow>
+                    </TableHeader>
+
+                    <TableBody>
+                      {paginatedGioLinkedRows.map((r) => (
+                        <TableRow key={r.id}>
+                          <TableCell className="text-xs font-medium font-mono">
+                            {r.claim_reference}
+                          </TableCell>
+                          <TableCell className="text-xs">
+                            {r.claim_number}
+                          </TableCell>
+                          <TableCell className="text-xs font-medium">
+                            {r.plate_number}
+                          </TableCell>
+                          <TableCell className="text-xs">{r.insured}</TableCell>
+                          <TableCell className="text-xs">
+                            {r.originating_office}
+                          </TableCell>
+                          <TableCell>
+                            <Badge
+                              variant="secondary"
+                              className={`text-[10px] ${
+                                STATUS_COLORS[r.status] || ""
+                              }`}
+                            >
+                              {String(r.status).replace(/_/g, " ")}
+                            </Badge>
+                          </TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                )}
+                {gioLinkedClaimRows.length > 0 && (
+                  <div className="flex flex-col sm:flex-row items-center justify-between gap-3 mt-4">
+                    <p className="text-sm text-muted-foreground">
+                      Showing {gioLinkedStartIdx + 1}–
+                      {Math.min(
+                        gioLinkedStartIdx + GIO_LINKED_PAGE_SIZE,
+                        gioLinkedClaimRows.length,
+                      )}{" "}
+                      of {gioLinkedClaimRows.length} claims
+                    </p>
+
+                    <div className="flex items-center gap-2">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={gioLinkedSafePage <= 1}
+                        onClick={() =>
+                          setGioLinkedPage((prev) => Math.max(1, prev - 1))
+                        }
+                      >
+                        Previous
+                      </Button>
+
+                      <span className="text-sm font-medium">
+                        Page {gioLinkedSafePage} of {gioLinkedTotalPages}
+                      </span>
+
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={gioLinkedSafePage >= gioLinkedTotalPages}
+                        onClick={() =>
+                          setGioLinkedPage((prev) =>
+                            Math.min(gioLinkedTotalPages, prev + 1),
+                          )
+                        }
+                      >
+                        Next
+                      </Button>
+                    </div>
+                  </div>
+                )}
               </CardContent>
             </Card>
           </div>
         </div>
+      )}
+
+      {effectiveReportType === "gio_amount_variance" && (
+        <Card className="border-0 shadow-sm rounded-2xl">
+          <CardHeader className="pb-2">
+            <CardTitle className="text-sm font-semibold">
+              GIO Amount Variance
+            </CardTitle>
+            <p className="text-xs text-muted-foreground">
+              Claim Amount at registration vs final approved amount. Difference
+              = final − reserved. CA Means Claim Amount
+            </p>
+          </CardHeader>
+          <CardContent className="overflow-x-auto p-0">
+            {gioAmountRows.length === 0 ? (
+              <p className="text-sm text-muted-foreground text-center py-10">
+                No GIO cases in this period.
+              </p>
+            ) : (
+              <Table>
+                <TableHeader>
+                  <TableRow className="bg-muted/40">
+                    <TableHead className="text-xs">Claim Ref</TableHead>
+                    <TableHead className="text-xs">Claim No.</TableHead>
+                    <TableHead className="text-xs">Policy</TableHead>
+                    <TableHead className="text-xs">Insured</TableHead>
+                    <TableHead className="text-xs">
+                      Originating Office
+                    </TableHead>
+                    <TableHead className="text-xs">Responsible</TableHead>
+                    <TableHead className="text-xs text-right">
+                      CA Received (ETB)
+                    </TableHead>
+                    <TableHead className="text-xs text-right">
+                      Final approved (ETB)
+                    </TableHead>
+                    <TableHead className="text-xs text-right">
+                      Difference (ETB)
+                    </TableHead>
+                    <TableHead className="text-xs">Remarks</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {paginatedGioAmountRows.map((r) => (
+                    <TableRow key={r.id}>
+                      <TableCell className="text-xs font-mono">
+                        {r.claim_reference}
+                      </TableCell>
+                      <TableCell className="text-xs">
+                        {r.claim_number}
+                      </TableCell>
+                      <TableCell className="text-xs">
+                        {r.policy_number}
+                      </TableCell>
+                      <TableCell className="text-xs">{r.insured}</TableCell>
+                      <TableCell className="text-xs">
+                        {String(r.originating_office).replace(/_/g, " ")}
+                      </TableCell>
+                      <TableCell className="text-xs">{r.responsible}</TableCell>
+                      <TableCell className="text-xs text-right tabular-nums">
+                        {r.reserved_claim_amount.toLocaleString()}
+                      </TableCell>
+                      <TableCell className="text-xs text-right tabular-nums">
+                        {r.final_approved_amount.toLocaleString()}
+                      </TableCell>
+                      <TableCell
+                        className={`text-xs text-right tabular-nums font-medium ${
+                          r.difference_amount < 0
+                            ? "text-red-700"
+                            : r.difference_amount > 0
+                              ? "text-emerald-700"
+                              : ""
+                        }`}
+                      >
+                        {r.difference_amount.toLocaleString()}
+                      </TableCell>
+                      <TableCell
+                        className="text-xs max-w-[180px] truncate"
+                        title={r.remarks}
+                      >
+                        {r.remarks}
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            )}
+            {gioAmountRows.length > 0 && (
+              <div className="flex flex-col sm:flex-row items-center justify-between gap-3 px-4 py-4 border-t">
+                <p className="text-xs text-muted-foreground">
+                  Showing {gioAmountShowingFrom}–{gioAmountShowingTo} of{" "}
+                  {gioAmountRows.length} claims
+                </p>
+
+                <div className="flex items-center gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={gioAmountSafePage <= 1}
+                    onClick={() => setGioAmountPage((p) => Math.max(1, p - 1))}
+                  >
+                    <ChevronLeft className="h-4 w-4 mr-1" />
+                    Previous
+                  </Button>
+
+                  <span className="text-xs font-medium px-2">
+                    Page {gioAmountSafePage} of {gioAmountTotalPages}
+                  </span>
+
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={gioAmountSafePage >= gioAmountTotalPages}
+                    onClick={() =>
+                      setGioAmountPage((p) =>
+                        Math.min(gioAmountTotalPages, p + 1),
+                      )
+                    }
+                  >
+                    Next
+                    <ChevronRight className="h-4 w-4 ml-1" />
+                  </Button>
+                </div>
+              </div>
+            )}
+          </CardContent>
+        </Card>
       )}
 
       {stream !== "GIO_Approval" && (
@@ -2016,7 +2396,10 @@ export default function Reports() {
                       size="sm"
                       variant={linkFlag === opt.value ? "default" : "outline"}
                       className="h-8 text-xs"
-                      onClick={() => setLinkFlag(opt.value)}
+                      onClick={() => {
+                        setLinkFlag(opt.value);
+                        setGioLinkedPage(1);
+                      }}
                     >
                       {opt.label}
                     </Button>

@@ -1188,16 +1188,59 @@ export default function ClaimDetail() {
                 </p>
               </div>
 
-              <div className="rounded-xl border bg-card/80 p-3 shadow-sm">
-                <p className="text-[10px] uppercase tracking-wide text-muted-foreground mb-1">
-                  Final approval
+              {/* Amounts */}
+              <div className="space-y-1">
+                <p className="text-xs text-muted-foreground">
+                  {claim.workflow_type === "GIO_Approval"
+                    ? "Reserved claim amount"
+                    : "Claim amount"}
                 </p>
-                <p className="text-sm font-semibold tabular-nums">
-                  {claim.final_approval_amount != null
-                    ? formatCurrency(claim.final_approval_amount)
-                    : "—"}
+                <p className="text-xl font-bold text-primary">
+                  {formatCurrency(claim.claim_amount)}
                 </p>
               </div>
+
+              {claim.workflow_type === "GIO_Approval" && (
+                <>
+                  <div className="space-y-1">
+                    <p className="text-xs text-muted-foreground">
+                      Final approved amount
+                    </p>
+                    <p className="text-lg font-semibold">
+                      {claim.final_approval_amount != null
+                        ? formatCurrency(claim.final_approval_amount)
+                        : "—"}
+                    </p>
+                  </div>
+                  <div className="space-y-1">
+                    <p className="text-xs text-muted-foreground">
+                      Difference (final − reserved)
+                    </p>
+                    <p
+                      className={`text-lg font-semibold ${
+                        claim.final_approval_amount != null &&
+                        Number(claim.final_approval_amount) -
+                          Number(claim.claim_amount) <
+                          0
+                          ? "text-red-700"
+                          : claim.final_approval_amount != null &&
+                              Number(claim.final_approval_amount) -
+                                Number(claim.claim_amount) >
+                                0
+                            ? "text-emerald-700"
+                            : ""
+                      }`}
+                    >
+                      {claim.final_approval_amount != null
+                        ? formatCurrency(
+                            Number(claim.final_approval_amount) -
+                              Number(claim.claim_amount || 0),
+                          )
+                        : "—"}
+                    </p>
+                  </div>
+                </>
+              )}
 
               {(claim.insurance_type === "Motor" ||
                 claim.motor_vehicle_type) && (
