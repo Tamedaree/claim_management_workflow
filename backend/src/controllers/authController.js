@@ -80,7 +80,14 @@ export const login = async (req, res, next) => {
       throw new ApiError(400, "Email and password are required");
     }
 
-    const user = await prisma.user.findUnique({ where: { email } });
+    const user = await prisma.user.findFirst({
+      where: {
+        email: {
+          equals: email,
+          mode: "insensitive",
+        },
+      },
+    });
 
     const settings = await prisma.systemSettings.findFirst({
       where: { key: "singleton" },
