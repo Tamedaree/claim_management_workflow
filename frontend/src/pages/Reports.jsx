@@ -45,6 +45,8 @@ import {
   MapPin,
   Layers,
   Link2,
+  Search,
+  X,
 } from "lucide-react";
 import moment from "moment";
 import { jsPDF } from "jspdf";
@@ -293,6 +295,8 @@ export default function Reports() {
   const [daPage, setDaPage] = useState(1);
   const [gioAmountPage, setGioAmountPage] = useState(1);
   const [gioLinkedPage, setGioLinkedPage] = useState(1);
+  const [gioAmountSearch, setGioAmountSearch] = useState("");
+  const [gioAmountOffice, setGioAmountOffice] = useState("all");
 
   useEffect(() => {
     let cancelled = false;
@@ -388,6 +392,44 @@ export default function Reports() {
     () => buildGioAmountVarianceRows(gioClaims),
     [gioClaims],
   );
+
+  // Available originating offices for the filter dropdown
+  const gioAmountOffices = useMemo(() => {
+    return [
+      ...new Set(
+        gioAmountRows
+          .map((r) => String(r.originating_office || "").trim())
+          .filter((office) => office && office !== "—"),
+      ),
+    ].sort((a, b) => a.localeCompare(b));
+  }, [gioAmountRows]);
+
+  // Search across plate, insured, office, claim number, and policy number
+  const gioAmountFilteredRows = useMemo(() => {
+    const search = gioAmountSearch.trim().toLowerCase();
+
+    return gioAmountRows.filter((r) => {
+      const matchesSearch =
+        !search ||
+        [
+          r.plate_number,
+          r.insured,
+          r.originating_office,
+          r.claim_number,
+          r.policy_number,
+        ].some((value) =>
+          String(value ?? "")
+            .toLowerCase()
+            .includes(search),
+        );
+
+      const matchesOffice =
+        gioAmountOffice === "all" ||
+        String(r.originating_office || "").trim() === gioAmountOffice;
+
+      return matchesSearch && matchesOffice;
+    });
+  }, [gioAmountRows, gioAmountSearch, gioAmountOffice]);
 
   const LINK_FLAG_OPTIONS = [
     { value: "recovery", label: "Third party recovery", field: "is_recovery" },
@@ -1311,7 +1353,7 @@ export default function Reports() {
 
   const gioAmountTotalPages = Math.max(
     1,
-    Math.ceil(gioAmountRows.length / PAGE_SIZE),
+    Math.ceil(gioAmountFilteredRows.length / PAGE_SIZE),
   );
 
   const gioAmountSafePage = Math.min(
@@ -1321,17 +1363,17 @@ export default function Reports() {
 
   const gioAmountStartIdx = (gioAmountSafePage - 1) * PAGE_SIZE;
 
-  const paginatedGioAmountRows = gioAmountRows.slice(
+  const paginatedGioAmountRows = gioAmountFilteredRows.slice(
     gioAmountStartIdx,
     gioAmountStartIdx + PAGE_SIZE,
   );
 
   const gioAmountShowingFrom =
-    gioAmountRows.length === 0 ? 0 : gioAmountStartIdx + 1;
+    gioAmountFilteredRows.length === 0 ? 0 : gioAmountStartIdx + 1;
 
   const gioAmountShowingTo = Math.min(
     gioAmountStartIdx + PAGE_SIZE,
-    gioAmountRows.length,
+    gioAmountFilteredRows.length,
   );
 
   if (loading) {
@@ -1811,8 +1853,106 @@ export default function Reports() {
               = final − reserved. CA Means Claim Amount
             </p>
           </CardHeader>
+          {/* Search and Filter Toolbar */}
+          <div className="px-4 pb-4 pt-2 space-y-3">
+            <div className="flex flex-col lg:flex-row gap-3">
+              {/* Universal Search */}
+              <div className="relative flex-1">
+                <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+
+                <input
+                  type="text"
+                  value={gioAmountSearch}
+                  onChange={(e) => {
+                    setGioAmountSearch(e.target.value);
+                    setGioAmountPage(1);
+                  }}
+                  placeholder="Search plate number, insured, claim number, policy number, or office..."
+                  className="w-full h-10 rounded-lg border border-input bg-background pl-10 pr-10 text-sm outline-none transition-all placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1"
+                />
+
+                {gioAmountSearch && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setGioAmountSearch("");
+                      setGioAmountPage(1);
+                    }}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                    aria-label="Clear search"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                )}
+              </div>
+
+              {/* Originating Office Filter */}
+              <div className="w-full lg:w-64">
+                <Select
+                  value={gioAmountOffice}
+                  onValueChange={(value) => {
+                    setGioAmountOffice(value);
+                    setGioAmountPage(1);
+                  }}
+                >
+                  <SelectTrigger className="h-10 w-full rounded-lg">
+                    <SelectValue placeholder="Filter by originating office" />
+                  </SelectTrigger>
+
+                  <SelectContent>
+                    <SelectItem value="all">All Originating Offices</SelectItem>
+
+                    {gioAmountOffices.map((office) => (
+                      <SelectItem key={office} value={office}>
+                        {office}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+
+              {/* Reset Filters */}
+              {(gioAmountSearch || gioAmountOffice !== "all") && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="h-10 gap-2"
+                  onClick={() => {
+                    setGioAmountSearch("");
+                    setGioAmountOffice("all");
+                    setGioAmountPage(1);
+                  }}
+                >
+                  <X className="h-4 w-4" />
+                  Clear Filters
+                </Button>
+              )}
+            </div>
+
+            {/* Search Results Information */}
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-xs text-muted-foreground">
+                Showing{" "}
+                <span className="font-semibold text-foreground">
+                  {gioAmountFilteredRows.length}
+                </span>{" "}
+                matching claims out of{" "}
+                <span className="font-semibold text-foreground">
+                  {gioAmountRows.length}
+                </span>{" "}
+                total GIO claims
+              </p>
+
+              {(gioAmountSearch || gioAmountOffice !== "all") && (
+                <Badge variant="secondary" className="text-xs">
+                  Filters applied
+                </Badge>
+              )}
+            </div>
+          </div>
+
           <CardContent className="overflow-x-auto p-0">
-            {gioAmountRows.length === 0 ? (
+            {gioAmountFilteredRows.length === 0 ? (
               <p className="text-sm text-muted-foreground text-center py-10">
                 No GIO cases in this period.
               </p>
@@ -1823,6 +1963,7 @@ export default function Reports() {
                     <TableHead className="text-xs">Claim Ref</TableHead>
                     <TableHead className="text-xs">Claim No.</TableHead>
                     <TableHead className="text-xs">Policy</TableHead>
+                    <TableHead className="text-xs">Plate No.</TableHead>
                     <TableHead className="text-xs">Insured</TableHead>
                     <TableHead className="text-xs">
                       Originating Office
@@ -1851,6 +1992,9 @@ export default function Reports() {
                       </TableCell>
                       <TableCell className="text-xs">
                         {r.policy_number}
+                      </TableCell>
+                      <TableCell className="text-xs">
+                        {r.plate_number}
                       </TableCell>
                       <TableCell className="text-xs">{r.insured}</TableCell>
                       <TableCell className="text-xs">
@@ -1885,11 +2029,11 @@ export default function Reports() {
                 </TableBody>
               </Table>
             )}
-            {gioAmountRows.length > 0 && (
+            {gioAmountFilteredRows.length > 0 && (
               <div className="flex flex-col sm:flex-row items-center justify-between gap-3 px-4 py-4 border-t">
                 <p className="text-xs text-muted-foreground">
                   Showing {gioAmountShowingFrom}–{gioAmountShowingTo} of{" "}
-                  {gioAmountRows.length} claims
+                  {gioAmountFilteredRows.length} claims
                 </p>
 
                 <div className="flex items-center gap-2">

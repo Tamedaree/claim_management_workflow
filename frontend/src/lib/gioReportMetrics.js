@@ -163,6 +163,7 @@ export function gioAmountRow(c) {
     claim_reference: c.claim_reference || "—",
     claim_number: c.claim_number || "—",
     policy_number: c.policy_number || "—",
+    plate_number: c.plate_number,
     insured: c.claimant_name || "—",
     originating_office: c.originating_office || "—",
     responsible:
