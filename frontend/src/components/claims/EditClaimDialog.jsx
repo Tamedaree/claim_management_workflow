@@ -92,6 +92,7 @@ function FormField({ label, children, className = "" }) {
  * @property {string} [gio_case_reason]
  * @property {number | string | null} [final_approval_amount]
  * @property {Object} [registration_data]
+ * @property {string} [registration_type]
  */
 
 /**
@@ -197,6 +198,13 @@ function EditClaimForm({ claim, onOpenChange, onSaved }) {
   const [saving, setSaving] = useState(false);
 
   const isGio = claim.workflow_type === "GIO_Approval";
+
+  const normalizedRegistrationType = String(claim.registration_type || "")
+    .trim()
+    .replace(/[\s-]+/g, "_")
+    .toLowerCase();
+
+  const isClaimApproval = normalizedRegistrationType === "claim_for_approval";
 
   const officeTypeOptions = isGio
     ? GIO_FORWARDING_OFFICE_TYPES || []
@@ -390,7 +398,7 @@ function EditClaimForm({ claim, onOpenChange, onSaved }) {
     }
 
     // Validate GIO special fields.
-    if (isGio) {
+    if (isGio || isClaimApproval) {
       if (!form.gio_case_reason) {
         toast({
           title: "Missing case reason",
@@ -441,7 +449,7 @@ function EditClaimForm({ claim, onOpenChange, onSaved }) {
         payload.claim_amount = reservedAmount;
       }
 
-      if (isGio) {
+      if (isGio || isClaimApproval) {
         const yes = (value) => value === "yes";
 
         // Preserve all existing registration_data properties.
@@ -516,6 +524,11 @@ function EditClaimForm({ claim, onOpenChange, onSaved }) {
               }
             : null,
         };
+      }
+
+      // Save Final Approved Amount for Claim Approval cases.
+      if (isClaimApproval) {
+        payload.final_approval_amount = finalAmt;
       }
 
       await api.put(`/claims/${claim.id}`, payload);
@@ -680,7 +693,7 @@ function EditClaimForm({ claim, onOpenChange, onSaved }) {
             )}
           </FormField>
 
-          {isGio && (
+          {(isGio || isClaimApproval) && (
             <>
               <FormField label="Case Reason">
                 <Select
@@ -742,12 +755,16 @@ function EditClaimForm({ claim, onOpenChange, onSaved }) {
         </FormField>
 
         {/* GIO SPECIAL HANDLING */}
-        {isGio && (
+        {(isGio || isClaimApproval) && (
           <div className="space-y-5 border-t pt-5">
             <div>
-              <h3 className="text-base font-semibold">GIO Special Handling</h3>
+              <h3 className="text-base font-semibold">
+                {isClaimApproval
+                  ? "Claim Approval Special Handling"
+                  : "GIO Special Handling"}
+              </h3>
               <p className="text-xs text-muted-foreground">
-                Manage recovery, subrogation, reinsurance, rebid, and
+                Manage garage, recovery, subrogation, reinsurance, rebid, and
                 independent assessor information.
               </p>
             </div>

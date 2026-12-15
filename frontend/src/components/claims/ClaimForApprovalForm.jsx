@@ -146,6 +146,30 @@ function validateForm(form) {
         "Enter a number (you may use commas, ETB, or % — we save the number)";
   }
 
+  // Final approved amount is optional at initial registration.
+  // If entered, it must be a valid positive amount.
+  if (form.final_approval_amount !== "" && form.final_approval_amount != null) {
+    const finalAmt = parseClaimAmount(form.final_approval_amount);
+
+    if (!finalAmt.ok || finalAmt.value <= 0) {
+      errors.final_approval_amount =
+        "Enter a valid final approved amount greater than 0";
+    }
+  }
+
+  // Additional approval amount is optional.
+  if (
+    form.additional_approval_amount !== "" &&
+    form.additional_approval_amount != null
+  ) {
+    const additionalAmt = Number(form.additional_approval_amount);
+
+    if (!Number.isFinite(additionalAmt) || additionalAmt <= 0) {
+      errors.additional_approval_amount =
+        "Additional approval amount must be greater than 0";
+    }
+  }
+
   if (form.policy_number?.trim() && !isValidPolicyNumber(form.policy_number)) {
     errors.policy_number = "Policy may use letters, numbers, spaces, - / .";
   }
@@ -218,6 +242,19 @@ function validateForm(form) {
 function buildPayload(form) {
   const yes = (v) => v === "yes";
   const amt = parseClaimAmount(form.claim_amount);
+
+  const finalAmt =
+    form.final_approval_amount !== "" && form.final_approval_amount != null
+      ? parseClaimAmount(form.final_approval_amount)
+      : null;
+
+  const previousApprovedAmount = Number(form.previous_approved_amount) || 0;
+
+  const additionalApprovalAmount = Number(form.additional_approval_amount) || 0;
+
+  const additionalApprovedAmount =
+    previousApprovedAmount + additionalApprovalAmount;
+
   return {
     claim_reference: form.claim_reference.trim(),
     claim_number: form.claim_number.trim(),
@@ -232,7 +269,11 @@ function buildPayload(form) {
         : null,
     motor_vehicle_type:
       form.insurance_type === "Motor" ? form.motor_vehicle_type || null : null,
+
+    // Reserved claim amount and final approved amount are independent.
     claim_amount: amt.ok ? amt.value : Number(form.claim_amount) || 0,
+    final_approval_amount: finalAmt?.ok ? finalAmt.value : null,
+
     incident_date: form.incident_date || null,
     incident_description: form.incident_description || null,
     originating_office_type: form.originating_office_type,
@@ -250,8 +291,19 @@ function buildPayload(form) {
     is_recovery: yes(form.is_recovery),
     is_subrogation: yes(form.is_subrogation),
     is_reinsurance: yes(form.is_reinsurance),
+
     registration_data: {
       gio_case_reason: form.gio_case_reason,
+
+      // Reopening / additional approval tracking.
+      ...(form.additional_approval_amount !== ""
+        ? {
+            previous_claim_amount: previousApprovedAmount,
+            additional_approval_amount: additionalApprovalAmount,
+            additional_approved_amount: additionalApprovedAmount,
+          }
+        : {}),
+
       third_party_recovery: yes(form.is_recovery)
         ? {
             third_party_name: form.third_party_name,
@@ -294,6 +346,9 @@ const INITIAL = () => ({
   plate_number: "",
   motor_vehicle_type: "",
   claim_amount: "",
+  final_approval_amount: "",
+  previous_approved_amount: "",
+  additional_approval_amount: "",
   incident_date: "",
   incident_description: "",
   originating_office_type: "District_Office",
@@ -418,6 +473,19 @@ export default function ClaimForApprovalForm({ user }) {
       motor_vehicle_type: latest.motor_vehicle_type || "",
       claim_amount:
         latest.claim_amount != null ? String(latest.claim_amount) : "",
+      final_approval_amount:
+        latest.final_approval_amount != null
+          ? String(latest.final_approval_amount)
+          : "",
+
+      previous_approved_amount: String(
+        latest.registration_data?.additional_approved_amount ??
+          latest.final_approval_amount ??
+          latest.claim_amount ??
+          "",
+      ),
+
+      additional_approval_amount: "",
       incident_date: latest.incident_date
         ? String(latest.incident_date).slice(0, 10)
         : "",
@@ -543,19 +611,79 @@ export default function ClaimForApprovalForm({ user }) {
       toast.error("Approval reason is required");
       return;
     }
+    if (
+      form.final_approval_amount !== "" &&
+      form.final_approval_amount != null
+    ) {
+      const finalAmt = parseClaimAmount(form.final_approval_amount);
+
+      if (!finalAmt.ok || finalAmt.value <= 0) {
+        setErrors((p) => ({
+          ...p,
+          final_approval_amount:
+            "Enter a valid final approved amount greater than 0",
+        }));
+        toast.error("Enter a valid final approved amount");
+        return;
+      }
+    }
     if (lookupMode === "open" && lookupClaim?.id) {
+      if (
+        form.additional_approval_amount !== "" &&
+        (!Number.isFinite(Number(form.additional_approval_amount)) ||
+          Number(form.additional_approval_amount) <= 0)
+      ) {
+        setErrors((p) => ({
+          ...p,
+          additional_approval_amount:
+            "Additional approval amount must be greater than 0",
+        }));
+        toast.error("Enter a valid additional approval amount");
+        return;
+      }
       setSaving(true);
       try {
+        const additionalAmount = Number(form.additional_approval_amount) || 0;
+
+        const previousApprovedAmount =
+          Number(form.previous_approved_amount) || 0;
+
+        const additionalApprovedAmount =
+          previousApprovedAmount + additionalAmount;
+
+        const existingRegistrationData =
+          lookupClaim.registration_data &&
+          typeof lookupClaim.registration_data === "object"
+            ? lookupClaim.registration_data
+            : {};
+
         await api.put(`/claims/${lookupClaim.id}`, {
           claimant_name: form.claimant_name,
           injured_name: form.injured_name || null,
           policy_number: form.policy_number || null,
           plate_number: form.plate_number || null,
+
+          // Keep the reserved amount independent from the approved amount.
           claim_amount: Number(form.claim_amount) || 0,
+          final_approval_amount:
+            form.final_approval_amount !== ""
+              ? Number(form.final_approval_amount)
+              : (lookupClaim.final_approval_amount ?? null),
+
           incident_description: form.incident_description || null,
           remarks: form.remarks || null,
           priority: form.priority,
           gio_case_reason: form.gio_case_reason || undefined,
+
+          registration_data:
+            additionalAmount > 0
+              ? {
+                  ...existingRegistrationData,
+                  previous_claim_amount: previousApprovedAmount,
+                  additional_approval_amount: additionalAmount,
+                  additional_approved_amount: additionalApprovedAmount,
+                }
+              : existingRegistrationData,
         });
         setLookupOpen(false);
         toast.success("Updated existing case");
@@ -850,7 +978,8 @@ export default function ClaimForApprovalForm({ user }) {
 
           <div className="space-y-1.5">
             <Label className="text-xs font-medium">
-              Claim amount (ETB) <span className="text-red-500">*</span>
+              Reserved Claim Amount (ETB){" "}
+              <span className="text-red-500">*</span>
             </Label>
             <Input
               type="text"
@@ -858,9 +987,27 @@ export default function ClaimForApprovalForm({ user }) {
               className={`h-11 ${errors.claim_amount ? "border-red-500" : ""}`}
               value={form.claim_amount}
               onChange={(e) => set("claim_amount", e.target.value)}
-              placeholder="e.g. 80000 or 50%"
+              placeholder="Enter reserved claim amount"
             />
             <FieldError message={errors.claim_amount} />
+          </div>
+
+          <div className="space-y-1.5">
+            <Label className="text-xs font-medium">
+              Final Approved Amount (ETB)
+            </Label>
+            <Input
+              type="number"
+              min="0"
+              step="0.01"
+              className={`h-11 ${
+                errors.final_approval_amount ? "border-red-500" : ""
+              }`}
+              value={form.final_approval_amount}
+              onChange={(e) => set("final_approval_amount", e.target.value)}
+              placeholder="Enter final approved amount"
+            />
+            <FieldError message={errors.final_approval_amount} />
           </div>
 
           <div className="space-y-1.5">
@@ -1303,14 +1450,71 @@ export default function ClaimForApprovalForm({ user }) {
               />
             </div>
             <div className="space-y-1">
-              <Label className="text-xs">Amount</Label>
+              <Label className="text-xs">Reserved Claim Amount (ETB)</Label>
               <Input
-                type="text"
-                inputMode="decimal"
+                type="number"
+                min="0"
+                step="0.01"
                 value={form.claim_amount}
                 onChange={(e) => set("claim_amount", e.target.value)}
-                placeholder="e.g. 80000 or 50%"
               />
+            </div>
+
+            <div className="space-y-1">
+              <Label className="text-xs">Previous Approved Amount (ETB)</Label>
+              <Input
+                type="number"
+                value={form.previous_approved_amount}
+                readOnly
+                className="bg-muted"
+              />
+            </div>
+
+            <div className="space-y-1">
+              <Label className="text-xs">
+                Additional Approval Amount (ETB)
+              </Label>
+              <Input
+                type="number"
+                min="0"
+                step="0.01"
+                value={form.additional_approval_amount}
+                onChange={(e) =>
+                  set("additional_approval_amount", e.target.value)
+                }
+                placeholder="Enter additional approval amount"
+              />
+              <FieldError message={errors.additional_approval_amount} />
+            </div>
+
+            <div className="space-y-1">
+              <Label className="text-xs">
+                Additional Approved Claim Amount (ETB)
+              </Label>
+              <Input
+                type="number"
+                value={(
+                  (Number(form.previous_approved_amount) || 0) +
+                  (Number(form.additional_approval_amount) || 0)
+                ).toFixed(2)}
+                readOnly
+                className="bg-muted font-semibold"
+              />
+              <p className="text-[11px] text-muted-foreground">
+                Previous approved amount + additional approval amount.
+              </p>
+            </div>
+
+            <div className="space-y-1">
+              <Label className="text-xs">Final Approved Amount (ETB)</Label>
+              <Input
+                type="number"
+                min="0"
+                step="0.01"
+                value={form.final_approval_amount}
+                onChange={(e) => set("final_approval_amount", e.target.value)}
+              />
+              <FieldError message={errors.final_approval_amount} />
             </div>
             <div className="space-y-1 md:col-span-2">
               <Label className="text-xs">Remarks</Label>

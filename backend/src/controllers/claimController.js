@@ -217,7 +217,13 @@ export const createClaim = async (req, res, next) => {
       }
     }
 
-    const isClaimForApproval = registration_type === "Claim_for_Approval";
+    const normalizedRegistrationType = String(registration_type || "")
+      .trim()
+      .replace(/[\s-]+/g, "_")
+      .toLowerCase();
+
+    const isClaimForApproval =
+      normalizedRegistrationType === "claim_for_approval";
 
     if (isGio || isClaimForApproval) {
       if (!gio_case_reason) {
@@ -470,6 +476,30 @@ export const updateClaim = async (req, res, next) => {
 
     const body = { ...req.body };
     delete body.id;
+
+    // Preserve existing registration_data fields when updating partial JSON data.
+    if (
+      body.registration_data !== undefined &&
+      body.registration_data !== null
+    ) {
+      const existingRegistrationData =
+        claim.registration_data &&
+        typeof claim.registration_data === "object" &&
+        !Array.isArray(claim.registration_data)
+          ? claim.registration_data
+          : {};
+
+      const incomingRegistrationData =
+        typeof body.registration_data === "object" &&
+        !Array.isArray(body.registration_data)
+          ? body.registration_data
+          : {};
+
+      body.registration_data = {
+        ...existingRegistrationData,
+        ...incomingRegistrationData,
+      };
+    }
 
     if (body.claim_amount !== undefined && body.claim_amount !== null) {
       body.claim_amount = Number(body.claim_amount);

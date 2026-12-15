@@ -920,6 +920,17 @@ export default function ClaimDetail() {
   const chain = getApprovalChain();
 
   const isGioCase = claim.workflow_type === "GIO_Approval";
+
+  const normalizedRegistrationType = String(claim.registration_type || "")
+    .trim()
+    .replace(/[\s-]+/g, "_")
+    .toLowerCase();
+
+  const isClaimApprovalCase =
+    claim.workflow_type === "Claim_Division" &&
+    normalizedRegistrationType === "claim_for_approval";
+
+  const isGioOrClaimApproval = isGioCase || isClaimApprovalCase;
   const gioCurrentActivity = isGioCase
     ? [...(claim.activities || [])]
         .sort((a, b) => a.stage_order - b.stage_order)
@@ -972,12 +983,16 @@ export default function ClaimDetail() {
                   Partial registration
                 </Badge>
               )}
-            {claim.workflow_type === "GIO_Approval" && (
+            {isGioOrClaimApproval && (
               <Badge
                 variant="secondary"
-                className="bg-purple-100 text-purple-800 text-[10px]"
+                className={`text-[10px] ${
+                  isClaimApprovalCase
+                    ? "bg-blue-100 text-blue-800"
+                    : "bg-purple-100 text-purple-800"
+                }`}
               >
-                GIO Case
+                {isClaimApprovalCase ? "Claim Approval" : "GIO Case"}
               </Badge>
             )}
           </div>
@@ -988,8 +1003,7 @@ export default function ClaimDetail() {
         </div>
         <p className="text-xl font-bold text-primary">
           {formatCurrency(
-            claim.workflow_type === "GIO_Approval" &&
-              claim.final_approval_amount != null
+            isGioOrClaimApproval && claim.final_approval_amount != null
               ? claim.final_approval_amount
               : claim.claim_amount,
           )}
@@ -1155,18 +1169,32 @@ export default function ClaimDetail() {
         </Card>
       </div>
 
-      {claim.workflow_type === "GIO_Approval" && (
+      {isGioOrClaimApproval && (
         <Card className="border-0 shadow-sm overflow-hidden border-purple-100/80 bg-gradient-to-br from-purple-50/40 via-background to-background">
           <CardHeader className="pb-3 border-b border-purple-100/60">
             <div className="flex items-center justify-between gap-2 flex-wrap">
               <CardTitle className="text-sm font-semibold tracking-tight flex items-center gap-2">
-                <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-purple-100 text-purple-700 text-xs font-bold">
-                  GIO
+                <span
+                  className={`inline-flex h-7 w-7 items-center justify-center rounded-lg text-xs font-bold ${
+                    isClaimApprovalCase
+                      ? "bg-blue-100 text-blue-700"
+                      : "bg-purple-100 text-purple-700"
+                  }`}
+                >
+                  {isClaimApprovalCase ? "CA" : "GIO"}
                 </span>
-                Case details
+                {isClaimApprovalCase
+                  ? "Claim Approval Details"
+                  : "GIO Case Details"}
               </CardTitle>
               {claim.gio_case_reason && (
-                <Badge className="bg-purple-100 text-purple-800 hover:bg-purple-100 text-[10px] font-medium">
+                <Badge
+                  className={`text-[10px] font-medium ${
+                    isClaimApprovalCase
+                      ? "bg-blue-100 text-blue-800 hover:bg-blue-100"
+                      : "bg-purple-100 text-purple-800 hover:bg-purple-100"
+                  }`}
+                >
                   {claim.gio_case_reason.replace(/_/g, " ")}
                 </Badge>
               )}
@@ -1191,16 +1219,14 @@ export default function ClaimDetail() {
               {/* Amounts */}
               <div className="space-y-1">
                 <p className="text-xs text-muted-foreground">
-                  {claim.workflow_type === "GIO_Approval"
-                    ? "Reserved claim amount"
-                    : "Claim amount"}
+                  Reserved claim amount
                 </p>
                 <p className="text-xl font-bold text-primary">
                   {formatCurrency(claim.claim_amount)}
                 </p>
               </div>
 
-              {claim.workflow_type === "GIO_Approval" && (
+              {isGioOrClaimApproval && (
                 <>
                   <div className="space-y-1">
                     <p className="text-xs text-muted-foreground">

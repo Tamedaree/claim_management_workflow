@@ -64,6 +64,8 @@ import {
   buildGioAmountVarianceRows,
 } from "@/lib/gioReportMetrics";
 
+import { buildClaimApprovalAmountVarianceRows } from "@/lib/claimApprovalReportMetrics";
+
 const PAGE_SIZE = 10;
 
 const CLOSED_STATUSES = new Set([
@@ -89,6 +91,11 @@ const REPORT_TYPES = [
     value: "damage_assessment",
     label: "Damage Assessment Report",
     icon: Activity, // or Gauge / Wrench if you prefer
+  },
+  {
+    value: "claim_approval_amount_variance",
+    label: "Claim Approval Amount Variance",
+    icon: FileDown,
   },
 ];
 
@@ -297,6 +304,7 @@ export default function Reports() {
   const [gioLinkedPage, setGioLinkedPage] = useState(1);
   const [gioAmountSearch, setGioAmountSearch] = useState("");
   const [gioAmountOffice, setGioAmountOffice] = useState("all");
+  const [claimApprovalAmountPage, setClaimApprovalAmountPage] = useState(1);
 
   useEffect(() => {
     let cancelled = false;
@@ -391,6 +399,11 @@ export default function Reports() {
   const gioAmountRows = useMemo(
     () => buildGioAmountVarianceRows(gioClaims),
     [gioClaims],
+  );
+
+  const claimApprovalAmountRows = useMemo(
+    () => buildClaimApprovalAmountVarianceRows(filtered),
+    [filtered],
   );
 
   // Available originating offices for the filter dropdown
@@ -852,8 +865,10 @@ export default function Reports() {
           ? "GIO Approval Performance"
           : effectiveReportType === "gio_amount_variance"
             ? "GIO Amount Variance"
-            : REPORT_TYPES.find((r) => r.value === effectiveReportType)
-                ?.label || "Report";
+            : effectiveReportType === "claim_approval_amount_variance"
+              ? "Claim Approval Amount Variance"
+              : REPORT_TYPES.find((r) => r.value === effectiveReportType)
+                  ?.label || "Report";
 
   // ---- Generic export: builds a table from whatever report is active ----
   function getExportTable() {
@@ -959,6 +974,44 @@ export default function Reports() {
             r.independent_loss_assessor,
             r.assessment_requested,
             String(r.stage_status).replace(/_/g, " "),
+          ]),
+        };
+
+      case "claim_approval_amount_variance":
+        return {
+          headers: [
+            "Claim Reference",
+            "Claim Number",
+            "Policy Number",
+            "Plate Number",
+            "Insured",
+            "Originating Office",
+            "Responsible",
+            "Reserved Claim Amount (ETB)",
+            "Final Approved Amount (ETB)",
+            "Difference (ETB)",
+            "Previous Approved Amount (ETB)",
+            "Additional Approval Amount (ETB)",
+            "Additional Approved Amount (ETB)",
+            "Additional Difference (ETB)",
+            "Remarks",
+          ],
+          rows: claimApprovalAmountRows.map((r) => [
+            r.claim_reference,
+            r.claim_number,
+            r.policy_number,
+            r.plate_number,
+            r.insured,
+            r.originating_office,
+            r.responsible,
+            r.reserved_claim_amount,
+            r.final_approved_amount,
+            r.difference_amount,
+            r.previous_approved_amount,
+            r.additional_approval_amount,
+            r.additional_approved_amount,
+            r.additional_difference_amount,
+            r.remarks,
           ]),
         };
 
@@ -1166,7 +1219,10 @@ export default function Reports() {
 
   const exportPDF = () => {
     const doc = new jsPDF({
-      orientation: "portrait",
+      orientation:
+        effectiveReportType === "claim_approval_amount_variance"
+          ? "landscape"
+          : "portrait",
       unit: "mm",
       format: "a4",
     });
@@ -1376,6 +1432,98 @@ export default function Reports() {
     gioAmountFilteredRows.length,
   );
 
+  const [claimApprovalSearch, setClaimApprovalSearch] = useState("");
+  const [claimApprovalOffice, setClaimApprovalOffice] = useState("all");
+  const [claimApprovalVariance, setClaimApprovalVariance] = useState("all");
+
+  // Available originating offices
+  const claimApprovalOffices = useMemo(() => {
+    return [
+      ...new Set(
+        claimApprovalAmountRows
+          .map((r) => String(r.originating_office || "").trim())
+          .filter(Boolean),
+      ),
+    ].sort((a, b) => a.localeCompare(b));
+  }, [claimApprovalAmountRows]);
+
+  // Search and filter
+  const claimApprovalFilteredRows = useMemo(() => {
+    const search = claimApprovalSearch.trim().toLowerCase();
+
+    return claimApprovalAmountRows.filter((r) => {
+      const searchableFields = [
+        r.claim_reference,
+        r.claim_number,
+        r.policy_number,
+        r.plate_number,
+        r.insured,
+        r.originating_office,
+        r.responsible,
+        r.remarks,
+      ];
+
+      const matchesSearch =
+        !search ||
+        searchableFields.some((value) =>
+          String(value ?? "")
+            .toLowerCase()
+            .includes(search),
+        );
+
+      const matchesOffice =
+        claimApprovalOffice === "all" ||
+        String(r.originating_office || "").trim() === claimApprovalOffice;
+
+      const difference = Number(r.difference_amount) || 0;
+
+      const matchesVariance =
+        claimApprovalVariance === "all" ||
+        (claimApprovalVariance === "increased" && difference > 0) ||
+        (claimApprovalVariance === "decreased" && difference < 0) ||
+        (claimApprovalVariance === "unchanged" && difference === 0);
+
+      return matchesSearch && matchesOffice && matchesVariance;
+    });
+  }, [
+    claimApprovalAmountRows,
+    claimApprovalSearch,
+    claimApprovalOffice,
+    claimApprovalVariance,
+  ]);
+
+  // Pagination based on filtered results
+  const CLAIM_APPROVAL_PAGE_SIZE = 10;
+
+  const claimApprovalAmountTotalPages = Math.max(
+    1,
+    Math.ceil(claimApprovalFilteredRows.length / CLAIM_APPROVAL_PAGE_SIZE),
+  );
+
+  const claimApprovalAmountSafePage = Math.min(
+    claimApprovalAmountPage,
+    claimApprovalAmountTotalPages,
+  );
+
+  const paginatedClaimApprovalAmountRows = useMemo(() => {
+    const start = (claimApprovalAmountSafePage - 1) * CLAIM_APPROVAL_PAGE_SIZE;
+
+    return claimApprovalFilteredRows.slice(
+      start,
+      start + CLAIM_APPROVAL_PAGE_SIZE,
+    );
+  }, [claimApprovalFilteredRows, claimApprovalAmountSafePage]);
+
+  const claimApprovalAmountShowingFrom =
+    claimApprovalFilteredRows.length === 0
+      ? 0
+      : (claimApprovalAmountSafePage - 1) * CLAIM_APPROVAL_PAGE_SIZE + 1;
+
+  const claimApprovalAmountShowingTo = Math.min(
+    claimApprovalAmountSafePage * CLAIM_APPROVAL_PAGE_SIZE,
+    claimApprovalFilteredRows.length,
+  );
+
   if (loading) {
     return (
       <div className="flex items-center justify-center h-64">
@@ -1437,11 +1585,15 @@ export default function Reports() {
                     setReportType("gio_monitoring");
                   } else {
                     setReportType((prev) =>
-                      prev === "gio_monitoring" || prev === "gio_performance"
+                      prev === "gio_monitoring" ||
+                      prev === "gio_performance" ||
+                      prev === "gio_amount_variance"
                         ? "tracking"
                         : prev,
                     );
                   }
+
+                  setClaimApprovalAmountPage(1);
                 }}
               >
                 {t.label}
@@ -1459,11 +1611,12 @@ export default function Reports() {
           value={period}
           onValueChange={(v) => {
             setPeriod(v);
-            setDaVehicleFilter(v);
+            setDaVehicleFilter("all");
             setDaPage(1);
             setPage(1);
             setGioAmountPage(1);
             setGioLinkedPage(1);
+            setClaimApprovalAmountPage(1);
           }}
         >
           <SelectTrigger className="w-44">
@@ -1491,7 +1644,10 @@ export default function Reports() {
                 key={r.value}
                 size="sm"
                 variant={reportType === r.value ? "default" : "outline"}
-                onClick={() => setReportType(r.value)}
+                onClick={() => {
+                  setReportType(r.value);
+                  setClaimApprovalAmountPage(1);
+                }}
                 className="gap-1"
               >
                 <Icon className="w-3.5 h-3.5" />
@@ -1843,22 +1999,36 @@ export default function Reports() {
       )}
 
       {effectiveReportType === "gio_amount_variance" && (
-        <Card className="border-0 shadow-sm rounded-2xl">
-          <CardHeader className="pb-2">
-            <CardTitle className="text-sm font-semibold">
-              GIO Amount Variance
-            </CardTitle>
-            <p className="text-xs text-muted-foreground">
-              Claim Amount at registration vs final approved amount. Difference
-              = final − reserved. CA Means Claim Amount
+        <Card className="overflow-hidden rounded-2xl border border-border/70 bg-card shadow-sm">
+          {/* Header */}
+          <CardHeader className="space-y-1 border-b bg-muted/20 px-5 py-5 sm:px-6">
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+              <div>
+                <CardTitle className="text-lg font-semibold tracking-tight">
+                  GIO Amount Variance
+                </CardTitle>
+                <p className="mt-1 text-sm text-muted-foreground">
+                  Compare the claim amount received at registration with the
+                  final approved amount.
+                </p>
+              </div>
+
+              <Badge variant="outline" className="w-fit rounded-full px-3 py-1">
+                GIO Report
+              </Badge>
+            </div>
+
+            <p className="pt-1 text-xs text-muted-foreground">
+              Difference = Final Approved Amount − Reserved Claim Amount
             </p>
           </CardHeader>
-          {/* Search and Filter Toolbar */}
-          <div className="px-4 pb-4 pt-2 space-y-3">
-            <div className="flex flex-col lg:flex-row gap-3">
-              {/* Universal Search */}
-              <div className="relative flex-1">
-                <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+
+          {/* Search and Filters */}
+          <div className="space-y-4 px-5 py-5 sm:px-6">
+            <div className="flex flex-col gap-3 xl:flex-row xl:items-center">
+              {/* Search */}
+              <div className="relative min-w-0 flex-1">
+                <Search className="absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
 
                 <input
                   type="text"
@@ -1867,8 +2037,8 @@ export default function Reports() {
                     setGioAmountSearch(e.target.value);
                     setGioAmountPage(1);
                   }}
-                  placeholder="Search plate number, insured, claim number, policy number, or office..."
-                  className="w-full h-10 rounded-lg border border-input bg-background pl-10 pr-10 text-sm outline-none transition-all placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1"
+                  placeholder="Search claim, plate, insured, policy or office..."
+                  className="h-11 w-full rounded-xl border border-input bg-background pl-10 pr-10 text-sm outline-none transition-all placeholder:text-muted-foreground hover:border-muted-foreground/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
                 />
 
                 {gioAmountSearch && (
@@ -1878,7 +2048,7 @@ export default function Reports() {
                       setGioAmountSearch("");
                       setGioAmountPage(1);
                     }}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                    className="absolute right-3 top-1/2 -translate-y-1/2 rounded-md p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
                     aria-label="Clear search"
                   >
                     <X className="h-4 w-4" />
@@ -1886,8 +2056,8 @@ export default function Reports() {
                 )}
               </div>
 
-              {/* Originating Office Filter */}
-              <div className="w-full lg:w-64">
+              {/* Office Filter */}
+              <div className="w-full xl:w-72">
                 <Select
                   value={gioAmountOffice}
                   onValueChange={(value) => {
@@ -1895,7 +2065,7 @@ export default function Reports() {
                     setGioAmountPage(1);
                   }}
                 >
-                  <SelectTrigger className="h-10 w-full rounded-lg">
+                  <SelectTrigger className="h-11 w-full rounded-xl bg-background">
                     <SelectValue placeholder="Filter by originating office" />
                   </SelectTrigger>
 
@@ -1911,12 +2081,12 @@ export default function Reports() {
                 </Select>
               </div>
 
-              {/* Reset Filters */}
+              {/* Clear Filters */}
               {(gioAmountSearch || gioAmountOffice !== "all") && (
                 <Button
                   type="button"
                   variant="outline"
-                  className="h-10 gap-2"
+                  className="h-11 rounded-xl gap-2"
                   onClick={() => {
                     setGioAmountSearch("");
                     setGioAmountOffice("all");
@@ -1924,14 +2094,14 @@ export default function Reports() {
                   }}
                 >
                   <X className="h-4 w-4" />
-                  Clear Filters
+                  Clear filters
                 </Button>
               )}
             </div>
 
-            {/* Search Results Information */}
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <p className="text-xs text-muted-foreground">
+            {/* Results Summary */}
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+              <p className="text-sm text-muted-foreground">
                 Showing{" "}
                 <span className="font-semibold text-foreground">
                   {gioAmountFilteredRows.length}
@@ -1944,111 +2114,179 @@ export default function Reports() {
               </p>
 
               {(gioAmountSearch || gioAmountOffice !== "all") && (
-                <Badge variant="secondary" className="text-xs">
+                <Badge variant="secondary" className="w-fit rounded-full">
                   Filters applied
                 </Badge>
               )}
             </div>
           </div>
 
-          <CardContent className="overflow-x-auto p-0">
+          {/* Table */}
+          <CardContent className="p-0">
             {gioAmountFilteredRows.length === 0 ? (
-              <p className="text-sm text-muted-foreground text-center py-10">
-                No GIO cases in this period.
-              </p>
+              <div className="flex flex-col items-center justify-center px-4 py-16 text-center">
+                <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-muted">
+                  <Search className="h-5 w-5 text-muted-foreground" />
+                </div>
+                <p className="font-medium">No matching GIO claims</p>
+                <p className="mt-1 text-sm text-muted-foreground">
+                  Try changing your search or office filter.
+                </p>
+              </div>
             ) : (
-              <Table>
-                <TableHeader>
-                  <TableRow className="bg-muted/40">
-                    <TableHead className="text-xs">Claim Ref</TableHead>
-                    <TableHead className="text-xs">Claim No.</TableHead>
-                    <TableHead className="text-xs">Policy</TableHead>
-                    <TableHead className="text-xs">Plate No.</TableHead>
-                    <TableHead className="text-xs">Insured</TableHead>
-                    <TableHead className="text-xs">
-                      Originating Office
-                    </TableHead>
-                    <TableHead className="text-xs">Responsible</TableHead>
-                    <TableHead className="text-xs text-right">
-                      CA Received (ETB)
-                    </TableHead>
-                    <TableHead className="text-xs text-right">
-                      Final approved (ETB)
-                    </TableHead>
-                    <TableHead className="text-xs text-right">
-                      Difference (ETB)
-                    </TableHead>
-                    <TableHead className="text-xs">Remarks</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {paginatedGioAmountRows.map((r) => (
-                    <TableRow key={r.id}>
-                      <TableCell className="text-xs font-mono">
-                        {r.claim_reference}
-                      </TableCell>
-                      <TableCell className="text-xs">
-                        {r.claim_number}
-                      </TableCell>
-                      <TableCell className="text-xs">
-                        {r.policy_number}
-                      </TableCell>
-                      <TableCell className="text-xs">
-                        {r.plate_number}
-                      </TableCell>
-                      <TableCell className="text-xs">{r.insured}</TableCell>
-                      <TableCell className="text-xs">
-                        {String(r.originating_office).replace(/_/g, " ")}
-                      </TableCell>
-                      <TableCell className="text-xs">{r.responsible}</TableCell>
-                      <TableCell className="text-xs text-right tabular-nums">
-                        {r.reserved_claim_amount.toLocaleString()}
-                      </TableCell>
-                      <TableCell className="text-xs text-right tabular-nums">
-                        {r.final_approved_amount.toLocaleString()}
-                      </TableCell>
-                      <TableCell
-                        className={`text-xs text-right tabular-nums font-medium ${
-                          r.difference_amount < 0
-                            ? "text-red-700"
-                            : r.difference_amount > 0
-                              ? "text-emerald-700"
-                              : ""
-                        }`}
-                      >
-                        {r.difference_amount.toLocaleString()}
-                      </TableCell>
-                      <TableCell
-                        className="text-xs max-w-[180px] truncate"
-                        title={r.remarks}
-                      >
-                        {r.remarks}
-                      </TableCell>
+              <div className="w-full overflow-x-auto">
+                <Table className="min-w-[1250px]">
+                  <TableHeader>
+                    <TableRow className="border-y bg-muted/40 hover:bg-muted/40">
+                      <TableHead className="h-12 px-5 text-xs font-semibold uppercase tracking-wide">
+                        Claim Ref
+                      </TableHead>
+                      <TableHead className="h-12 text-xs font-semibold uppercase tracking-wide">
+                        Claim No.
+                      </TableHead>
+                      <TableHead className="h-12 text-xs font-semibold uppercase tracking-wide">
+                        Policy
+                      </TableHead>
+                      <TableHead className="h-12 text-xs font-semibold uppercase tracking-wide">
+                        Plate No.
+                      </TableHead>
+                      <TableHead className="h-12 text-xs font-semibold uppercase tracking-wide">
+                        Insured
+                      </TableHead>
+                      <TableHead className="h-12 text-xs font-semibold uppercase tracking-wide">
+                        Originating Office
+                      </TableHead>
+                      <TableHead className="h-12 text-xs font-semibold uppercase tracking-wide">
+                        Responsible
+                      </TableHead>
+                      <TableHead className="h-12 text-right text-xs font-semibold uppercase tracking-wide">
+                        CA Received (ETB)
+                      </TableHead>
+                      <TableHead className="h-12 text-right text-xs font-semibold uppercase tracking-wide">
+                        Final Approved (ETB)
+                      </TableHead>
+                      <TableHead className="h-12 text-right text-xs font-semibold uppercase tracking-wide">
+                        Difference (ETB)
+                      </TableHead>
+                      <TableHead className="h-12 px-5 text-xs font-semibold uppercase tracking-wide">
+                        Remarks
+                      </TableHead>
                     </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
+                  </TableHeader>
+
+                  <TableBody>
+                    {paginatedGioAmountRows.map((r) => (
+                      <TableRow
+                        key={r.id}
+                        className="transition-colors hover:bg-muted/30"
+                      >
+                        <TableCell className="px-5 py-4">
+                          <span className="whitespace-nowrap font-mono text-xs font-semibold text-foreground">
+                            {r.claim_reference}
+                          </span>
+                        </TableCell>
+
+                        <TableCell className="whitespace-nowrap py-4 text-sm">
+                          {r.claim_number}
+                        </TableCell>
+
+                        <TableCell className="whitespace-nowrap py-4 text-sm">
+                          {r.policy_number}
+                        </TableCell>
+
+                        <TableCell className="whitespace-nowrap py-4 text-sm font-medium">
+                          {r.plate_number}
+                        </TableCell>
+
+                        <TableCell className="max-w-[160px] py-4 text-sm">
+                          <span className="block truncate" title={r.insured}>
+                            {r.insured}
+                          </span>
+                        </TableCell>
+
+                        <TableCell className="max-w-[190px] py-4 text-sm">
+                          <span
+                            className="block truncate capitalize"
+                            title={String(r.originating_office).replace(
+                              /_/g,
+                              " ",
+                            )}
+                          >
+                            {String(r.originating_office).replace(/_/g, " ")}
+                          </span>
+                        </TableCell>
+
+                        <TableCell className="whitespace-nowrap py-4 text-sm">
+                          {r.responsible}
+                        </TableCell>
+
+                        <TableCell className="whitespace-nowrap py-4 text-right text-sm tabular-nums">
+                          {r.reserved_claim_amount.toLocaleString()}
+                        </TableCell>
+
+                        <TableCell className="whitespace-nowrap py-4 text-right text-sm font-semibold tabular-nums">
+                          {r.final_approved_amount.toLocaleString()}
+                        </TableCell>
+
+                        <TableCell className="whitespace-nowrap py-4 text-right">
+                          <span
+                            className={`inline-flex items-center rounded-full px-2.5 py-1 text-xs font-semibold tabular-nums ${
+                              r.difference_amount < 0
+                                ? "bg-red-50 text-red-700 dark:bg-red-950/40 dark:text-red-400"
+                                : r.difference_amount > 0
+                                  ? "bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-400"
+                                  : "bg-muted text-muted-foreground"
+                            }`}
+                          >
+                            {r.difference_amount > 0 ? "+" : ""}
+                            {r.difference_amount.toLocaleString()}
+                          </span>
+                        </TableCell>
+
+                        <TableCell
+                          className="max-w-[200px] px-5 py-4 text-sm text-muted-foreground"
+                          title={r.remarks || ""}
+                        >
+                          <span className="block truncate">
+                            {r.remarks || "—"}
+                          </span>
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </div>
             )}
+
+            {/* Pagination */}
             {gioAmountFilteredRows.length > 0 && (
-              <div className="flex flex-col sm:flex-row items-center justify-between gap-3 px-4 py-4 border-t">
-                <p className="text-xs text-muted-foreground">
-                  Showing {gioAmountShowingFrom}–{gioAmountShowingTo} of{" "}
-                  {gioAmountFilteredRows.length} claims
+              <div className="flex flex-col gap-3 border-t bg-muted/10 px-5 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-6">
+                <p className="text-sm text-muted-foreground">
+                  Showing{" "}
+                  <span className="font-semibold text-foreground">
+                    {gioAmountShowingFrom}–{gioAmountShowingTo}
+                  </span>{" "}
+                  of{" "}
+                  <span className="font-semibold text-foreground">
+                    {gioAmountFilteredRows.length}
+                  </span>{" "}
+                  claims
                 </p>
 
-                <div className="flex items-center gap-2">
+                <div className="flex items-center justify-between gap-3 sm:justify-end">
                   <Button
                     type="button"
                     variant="outline"
                     size="sm"
+                    className="h-9 rounded-lg"
                     disabled={gioAmountSafePage <= 1}
                     onClick={() => setGioAmountPage((p) => Math.max(1, p - 1))}
                   >
-                    <ChevronLeft className="h-4 w-4 mr-1" />
+                    <ChevronLeft className="mr-1 h-4 w-4" />
                     Previous
                   </Button>
 
-                  <span className="text-xs font-medium px-2">
+                  <span className="whitespace-nowrap text-sm font-medium text-muted-foreground">
                     Page {gioAmountSafePage} of {gioAmountTotalPages}
                   </span>
 
@@ -2056,6 +2294,7 @@ export default function Reports() {
                     type="button"
                     variant="outline"
                     size="sm"
+                    className="h-9 rounded-lg"
                     disabled={gioAmountSafePage >= gioAmountTotalPages}
                     onClick={() =>
                       setGioAmountPage((p) =>
@@ -2064,7 +2303,7 @@ export default function Reports() {
                     }
                   >
                     Next
-                    <ChevronRight className="h-4 w-4 ml-1" />
+                    <ChevronRight className="ml-1 h-4 w-4" />
                   </Button>
                 </div>
               </div>
@@ -2072,6 +2311,396 @@ export default function Reports() {
           </CardContent>
         </Card>
       )}
+
+      {stream !== "GIO_Approval" &&
+        reportType === "claim_approval_amount_variance" && (
+          <Card className="border border-border/70 shadow-sm rounded-2xl overflow-hidden">
+            {/* Report heading */}
+            <CardHeader className="px-6 py-5 border-b bg-muted/10">
+              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                <div className="space-y-1.5">
+                  <CardTitle className="text-base font-semibold tracking-tight">
+                    Claim Approval Amount Variance
+                  </CardTitle>
+                  <p className="text-xs text-muted-foreground leading-relaxed max-w-3xl">
+                    Reserved Claim Amount compared with Final Approved Amount.
+                    Difference = Final Approved − Reserved. Reopened cases also
+                    show previous and additional approval amounts.
+                  </p>
+                </div>
+
+                <Badge variant="secondary" className="w-fit text-xs px-3 py-1">
+                  {claimApprovalAmountRows.length} Cases
+                </Badge>
+              </div>
+            </CardHeader>
+
+            {/* Search and Filter Toolbar */}
+            <div className="space-y-4 border-b bg-muted/10 px-5 py-5 sm:px-6">
+              <div className="flex flex-col gap-3 xl:flex-row xl:items-center">
+                {/* Universal Search */}
+                <div className="relative min-w-0 flex-1">
+                  <Search className="absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+
+                  <input
+                    type="text"
+                    value={claimApprovalSearch}
+                    onChange={(e) => {
+                      setClaimApprovalSearch(e.target.value);
+                      setClaimApprovalAmountPage(1);
+                    }}
+                    placeholder="Search claim, policy, plate, insured, office or responsible..."
+                    className="h-11 w-full rounded-xl border border-input bg-background pl-10 pr-10 text-sm outline-none transition-all placeholder:text-muted-foreground hover:border-muted-foreground/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+                  />
+
+                  {claimApprovalSearch && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setClaimApprovalSearch("");
+                        setClaimApprovalAmountPage(1);
+                      }}
+                      className="absolute right-3 top-1/2 -translate-y-1/2 rounded-md p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+                      aria-label="Clear search"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  )}
+                </div>
+
+                {/* Originating Office */}
+                <div className="w-full xl:w-64">
+                  <Select
+                    value={claimApprovalOffice}
+                    onValueChange={(value) => {
+                      setClaimApprovalOffice(value);
+                      setClaimApprovalAmountPage(1);
+                    }}
+                  >
+                    <SelectTrigger className="h-11 w-full rounded-xl bg-background">
+                      <SelectValue placeholder="Originating office" />
+                    </SelectTrigger>
+
+                    <SelectContent>
+                      <SelectItem value="all">
+                        All Originating Offices
+                      </SelectItem>
+
+                      {claimApprovalOffices.map((office) => (
+                        <SelectItem key={office} value={office}>
+                          {office.replace(/_/g, " ")}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                {/* Variance Type */}
+                <div className="w-full xl:w-56">
+                  <Select
+                    value={claimApprovalVariance}
+                    onValueChange={(value) => {
+                      setClaimApprovalVariance(value);
+                      setClaimApprovalAmountPage(1);
+                    }}
+                  >
+                    <SelectTrigger className="h-11 w-full rounded-xl bg-background">
+                      <SelectValue placeholder="Variance type" />
+                    </SelectTrigger>
+
+                    <SelectContent>
+                      <SelectItem value="all">All Variances</SelectItem>
+                      <SelectItem value="increased">
+                        Increased Approval
+                      </SelectItem>
+                      <SelectItem value="decreased">
+                        Decreased Approval
+                      </SelectItem>
+                      <SelectItem value="unchanged">No Difference</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                {/* Clear Filters */}
+                {(claimApprovalSearch ||
+                  claimApprovalOffice !== "all" ||
+                  claimApprovalVariance !== "all") && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    className="h-11 rounded-xl gap-2"
+                    onClick={() => {
+                      setClaimApprovalSearch("");
+                      setClaimApprovalOffice("all");
+                      setClaimApprovalVariance("all");
+                      setClaimApprovalAmountPage(1);
+                    }}
+                  >
+                    <X className="h-4 w-4" />
+                    Clear Filters
+                  </Button>
+                )}
+              </div>
+
+              {/* Results Information */}
+              <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                <p className="text-sm text-muted-foreground">
+                  Showing{" "}
+                  <span className="font-semibold text-foreground">
+                    {claimApprovalFilteredRows.length}
+                  </span>{" "}
+                  matching cases out of{" "}
+                  <span className="font-semibold text-foreground">
+                    {claimApprovalAmountRows.length}
+                  </span>{" "}
+                  total Claim Approval cases
+                </p>
+
+                {(claimApprovalSearch ||
+                  claimApprovalOffice !== "all" ||
+                  claimApprovalVariance !== "all") && (
+                  <Badge
+                    variant="secondary"
+                    className="w-fit rounded-full px-3 py-1"
+                  >
+                    Filters applied
+                  </Badge>
+                )}
+              </div>
+            </div>
+
+            <CardContent className="p-0">
+              {claimApprovalFilteredRows.length === 0 ? (
+                <div className="flex flex-col items-center justify-center py-16 px-4 text-center">
+                  <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-muted">
+                    <FileText className="h-5 w-5 text-muted-foreground" />
+                  </div>
+
+                  <p className="text-sm font-semibold">
+                    No matching Claim Approval cases
+                  </p>
+
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    Try changing your search or filter criteria.
+                  </p>
+                </div>
+              ) : (
+                <>
+                  {/* Scrollable table */}
+                  <div className="w-full overflow-x-auto">
+                    <Table className="min-w-[1900px] border-collapse">
+                      <TableHeader>
+                        <TableRow className="bg-muted/60 hover:bg-muted/60">
+                          <TableHead className="px-4 py-4 min-w-[145px] text-xs font-semibold text-foreground">
+                            Claim Reference
+                          </TableHead>
+                          <TableHead className="px-4 py-4 min-w-[145px] text-xs font-semibold text-foreground">
+                            Claim Number
+                          </TableHead>
+                          <TableHead className="px-4 py-4 min-w-[145px] text-xs font-semibold text-foreground">
+                            Policy Number
+                          </TableHead>
+                          <TableHead className="px-4 py-4 min-w-[125px] text-xs font-semibold text-foreground">
+                            Plate Number
+                          </TableHead>
+                          <TableHead className="px-4 py-4 min-w-[155px] text-xs font-semibold text-foreground">
+                            Insured / Claimant
+                          </TableHead>
+                          <TableHead className="px-4 py-4 min-w-[150px] text-xs font-semibold text-foreground">
+                            Originating Office
+                          </TableHead>
+                          <TableHead className="px-4 py-4 min-w-[145px] text-xs font-semibold text-foreground">
+                            Responsible
+                          </TableHead>
+
+                          <TableHead className="px-4 py-4 min-w-[145px] text-xs font-semibold text-right text-foreground">
+                            Reserved
+                            <span className="block text-[10px] font-normal text-muted-foreground mt-1">
+                              ETB
+                            </span>
+                          </TableHead>
+                          <TableHead className="px-4 py-4 min-w-[150px] text-xs font-semibold text-right text-foreground">
+                            Final Approved
+                            <span className="block text-[10px] font-normal text-muted-foreground mt-1">
+                              ETB
+                            </span>
+                          </TableHead>
+                          <TableHead className="px-4 py-4 min-w-[135px] text-xs font-semibold text-right text-foreground">
+                            Difference
+                            <span className="block text-[10px] font-normal text-muted-foreground mt-1">
+                              ETB
+                            </span>
+                          </TableHead>
+
+                          <TableHead className="px-4 py-4 min-w-[145px] text-xs font-semibold text-right text-foreground">
+                            Previous Approved
+                            <span className="block text-[10px] font-normal text-muted-foreground mt-1">
+                              ETB
+                            </span>
+                          </TableHead>
+                          <TableHead className="px-4 py-4 min-w-[145px] text-xs font-semibold text-right text-foreground">
+                            Additional Approval
+                            <span className="block text-[10px] font-normal text-muted-foreground mt-1">
+                              ETB
+                            </span>
+                          </TableHead>
+                          <TableHead className="px-4 py-4 min-w-[155px] text-xs font-semibold text-right text-foreground">
+                            Additional Approved Total
+                            <span className="block text-[10px] font-normal text-muted-foreground mt-1">
+                              ETB
+                            </span>
+                          </TableHead>
+                          <TableHead className="px-4 py-4 min-w-[145px] text-xs font-semibold text-right text-foreground">
+                            Additional Difference
+                            <span className="block text-[10px] font-normal text-muted-foreground mt-1">
+                              ETB
+                            </span>
+                          </TableHead>
+
+                          <TableHead className="px-4 py-4 min-w-[200px] text-xs font-semibold text-foreground">
+                            Remarks
+                          </TableHead>
+                        </TableRow>
+                      </TableHeader>
+
+                      <TableBody>
+                        {paginatedClaimApprovalAmountRows.map((r, index) => (
+                          <TableRow
+                            key={r.id}
+                            className={`transition-colors hover:bg-blue-50/50 dark:hover:bg-muted/50 ${
+                              index % 2 === 0 ? "bg-background" : "bg-muted/15"
+                            }`}
+                          >
+                            <TableCell className="px-4 py-5 text-xs font-mono font-medium text-primary whitespace-nowrap">
+                              {r.claim_reference}
+                            </TableCell>
+                            <TableCell className="px-4 py-5 text-xs font-medium whitespace-nowrap">
+                              {r.claim_number}
+                            </TableCell>
+                            <TableCell className="px-4 py-5 text-xs whitespace-nowrap">
+                              {r.policy_number}
+                            </TableCell>
+                            <TableCell className="px-4 py-5 text-xs font-mono whitespace-nowrap">
+                              {r.plate_number}
+                            </TableCell>
+                            <TableCell className="px-4 py-5 text-xs font-medium">
+                              {r.insured}
+                            </TableCell>
+                            <TableCell className="px-4 py-5 text-xs">
+                              {r.originating_office}
+                            </TableCell>
+                            <TableCell className="px-4 py-5 text-xs">
+                              {r.responsible}
+                            </TableCell>
+
+                            <TableCell className="px-4 py-5 text-xs text-right tabular-nums whitespace-nowrap">
+                              {r.reserved_claim_amount.toLocaleString()}
+                            </TableCell>
+                            <TableCell className="px-4 py-5 text-xs text-right tabular-nums font-medium whitespace-nowrap">
+                              {r.final_approved_amount.toLocaleString()}
+                            </TableCell>
+                            <TableCell
+                              className={`px-4 py-5 text-xs text-right tabular-nums font-semibold whitespace-nowrap ${
+                                r.difference_amount > 0
+                                  ? "text-emerald-600"
+                                  : r.difference_amount < 0
+                                    ? "text-red-600"
+                                    : "text-muted-foreground"
+                              }`}
+                            >
+                              {r.difference_amount.toLocaleString()}
+                            </TableCell>
+
+                            <TableCell className="px-4 py-5 text-xs text-right tabular-nums whitespace-nowrap">
+                              {r.previous_approved_amount.toLocaleString()}
+                            </TableCell>
+                            <TableCell className="px-4 py-5 text-xs text-right tabular-nums whitespace-nowrap">
+                              {r.additional_approval_amount.toLocaleString()}
+                            </TableCell>
+                            <TableCell className="px-4 py-5 text-xs text-right tabular-nums font-medium whitespace-nowrap">
+                              {r.additional_approved_amount.toLocaleString()}
+                            </TableCell>
+                            <TableCell
+                              className={`px-4 py-5 text-xs text-right tabular-nums font-semibold whitespace-nowrap ${
+                                r.additional_difference_amount > 0
+                                  ? "text-emerald-600"
+                                  : r.additional_difference_amount < 0
+                                    ? "text-red-600"
+                                    : "text-muted-foreground"
+                              }`}
+                            >
+                              {r.additional_difference_amount.toLocaleString()}
+                            </TableCell>
+
+                            <TableCell className="px-4 py-5 text-xs text-muted-foreground max-w-[200px] whitespace-normal break-words">
+                              {r.remarks}
+                            </TableCell>
+                          </TableRow>
+                        ))}
+                      </TableBody>
+                    </Table>
+                  </div>
+
+                  {/* Pagination footer */}
+                  <div className="flex flex-col sm:flex-row items-center justify-between gap-4 px-5 py-4 border-t bg-muted/10">
+                    <p className="text-xs text-muted-foreground">
+                      Showing{" "}
+                      <span className="font-semibold text-foreground">
+                        {claimApprovalAmountShowingFrom}–
+                        {claimApprovalAmountShowingTo}
+                      </span>{" "}
+                      of{" "}
+                      <span className="font-semibold text-foreground">
+                        {claimApprovalFilteredRows.length}
+                      </span>{" "}
+                      Claim Approval cases
+                    </p>
+
+                    <div className="flex items-center gap-3">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="h-9 px-3"
+                        disabled={claimApprovalAmountSafePage <= 1}
+                        onClick={() =>
+                          setClaimApprovalAmountPage((p) => Math.max(1, p - 1))
+                        }
+                      >
+                        <ChevronLeft className="h-4 w-4 mr-1" />
+                        Previous
+                      </Button>
+
+                      <span className="text-xs font-medium whitespace-nowrap">
+                        Page {claimApprovalAmountSafePage} of{" "}
+                        {claimApprovalAmountTotalPages}
+                      </span>
+
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="h-9 px-3"
+                        disabled={
+                          claimApprovalAmountSafePage >=
+                          claimApprovalAmountTotalPages
+                        }
+                        onClick={() =>
+                          setClaimApprovalAmountPage((p) =>
+                            Math.min(claimApprovalAmountTotalPages, p + 1),
+                          )
+                        }
+                      >
+                        Next
+                        <ChevronRight className="h-4 w-4 ml-1" />
+                      </Button>
+                    </div>
+                  </div>
+                </>
+              )}
+            </CardContent>
+          </Card>
+        )}
 
       {stream !== "GIO_Approval" && (
         <>

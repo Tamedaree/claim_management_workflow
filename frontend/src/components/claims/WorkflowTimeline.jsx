@@ -144,16 +144,32 @@ const toDisplayStatus = (s) => {
 };
 
 function claimWorkflowStream(claim) {
-  const reg = (claim?.registration_type || "").replace(/\s+/g, "_");
-  const stage = claim?.workflow_stage || "";
+  const reg = String(claim?.registration_type || "")
+    .trim()
+    .replace(/[\s-]+/g, "_")
+    .toLowerCase();
+
+  // Explicit registration type takes priority over office and stage.
+  // New Claim Notification must always use the New Claim workflow.
+  if (reg === "new_claim_notification") {
+    return "New_Claim";
+  }
+
+  // Explicit Claim for Approval uses the approval workflow.
+  if (reg === "claim_for_approval") {
+    return "Claim_Approval";
+  }
+
+  // Fallback for records without an explicit registration type.
+  const stage = String(claim?.workflow_stage || "").trim();
 
   if (
-    reg === "Claim_for_Approval" ||
     stage.startsWith("Approval") ||
     claim?.originating_office_type === "District_Office"
   ) {
     return "Claim_Approval";
   }
+
   return "New_Claim";
 }
 
