@@ -29,9 +29,7 @@ import {
 } from "@/lib/claimRegistration";
 import { useExistingClaimCheck } from "@/hooks/useExistingClaimCheck";
 import ExistingClaimAlert from "@/components/claims/ExistingClaimAlert";
-import {
-  isValidPlateNumber,
-} from "@/lib/fieldValidation";
+import { isValidPlateNumber } from "@/lib/fieldValidation";
 
 const fieldClass = "space-y-1.5";
 const labelClass = "text-xs font-medium text-muted-foreground";
@@ -55,17 +53,15 @@ function validateNotificationForm(form) {
       "Letters, numbers, hyphen or slash only (may start with a number)";
   }
 
-  // Optional Claim No
   const cn = (form.claim_number || "").trim();
-  if (cn) {
-    if (cn.length < 3 || cn.length > 40) {
-      errors.claim_number = "Claim number must be 3–40 characters";
-    } else if (!/^[A-Za-z0-9][A-Za-z0-9\-/]*$/.test(cn)) {
-      errors.claim_number =
-        "Letters, numbers, hyphen or slash only (may start with a number)";
-    }
-  }
 
+  if (!cn) {
+    errors.claim_number = "Claim number is required";
+  } else if (cn.length < 3 || cn.length > 40) {
+    errors.claim_number = "Claim number must be 3–40 characters";
+  } else if (!/^[A-Za-z0-9][A-Za-z0-9\-/]*$/.test(cn)) {
+    errors.claim_number = "Letters, numbers, hyphen or slash only";
+  }
   if (!form.claimant_name?.trim()) {
     errors.claimant_name = "Insured name is required";
   } else if (form.claimant_name.trim().length < 3) {
@@ -113,7 +109,8 @@ export default function NewClaimNotificationForm({ user }) {
   const [submitting, setSubmitting] = useState(false);
   const [claimantMode, setClaimantMode] = useState("new");
   const [existingClaimants, setExistingClaimants] = useState([]);
-  const { existingClaim, check } = useExistingClaimCheck();
+  const { existingClaim, checking, check, checkClaimNumber, clear } =
+    useExistingClaimCheck();
   const [errors, setErrors] = useState({});
 
   const [form, setForm] = useState({
@@ -212,7 +209,7 @@ export default function NewClaimNotificationForm({ user }) {
     }
   };
 
-  const blocked = submitting || !!existingClaim;
+  const blocked = submitting || checking || !!existingClaim;
 
   return (
     <div className="space-y-5">
@@ -266,14 +263,30 @@ export default function NewClaimNotificationForm({ user }) {
             </div>
 
             <div className={fieldClass}>
-              <Label className={labelClass}>Claim number (optional)</Label>
+              <Label className={labelClass}>
+                Claim number <span className="text-red-500">*</span>
+              </Label>
+
               <Input
-                className={`h-10 font-mono ${errors.claim_number ? "border-red-500" : ""}`}
+                className={`h-10 font-mono ${
+                  errors.claim_number || existingClaim ? "border-red-500" : ""
+                }`}
                 value={form.claim_number}
-                onChange={(e) => handleChange("claim_number", e.target.value)}
-                placeholder="Business claim number"
+                onChange={(e) => {
+                  handleChange("claim_number", e.target.value);
+                  clear();
+                }}
+                onBlur={(e) => checkClaimNumber(e.target.value)}
+                placeholder="Enter business claim number"
               />
+
               <FieldError message={errors.claim_number} />
+
+              {checking && (
+                <p className="text-xs text-muted-foreground">
+                  Checking claim number...
+                </p>
+              )}
             </div>
 
             <div className={fieldClass}>

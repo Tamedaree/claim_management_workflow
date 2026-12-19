@@ -222,8 +222,48 @@ export const createClaim = async (req, res, next) => {
       .replace(/[\s-]+/g, "_")
       .toLowerCase();
 
+    const isNewClaimNotification =
+      normalizedRegistrationType === "new_claim_notification";
+
     const isClaimForApproval =
       normalizedRegistrationType === "claim_for_approval";
+
+    // Claim number is mandatory for New Claim Notification.
+    const normalizedClaimNumber =
+      typeof claim_number === "string" ? claim_number.trim() : "";
+
+    if (isNewClaimNotification && !normalizedClaimNumber) {
+      throw new ApiError(400, "Claim number is required");
+    }
+
+    // Reject a claim number already registered on another active claim.
+    // The comparison is case-insensitive.
+    if (normalizedClaimNumber) {
+      const existingClaimNumber = await prisma.claim.findFirst({
+        where: {
+          claim_number: {
+            equals: normalizedClaimNumber,
+            mode: "insensitive",
+          },
+          is_deleted: false,
+        },
+        select: {
+          id: true,
+          claim_reference: true,
+          claim_number: true,
+          claimant_name: true,
+          insurance_type: true,
+          status: true,
+          workflow_stage: true,
+          originating_office: true,
+          claim_amount: true,
+        },
+      });
+
+      if (existingClaimNumber) {
+        throw new ApiError(409, "This claim number is already registered");
+      }
+    }
 
     if (isGio || isClaimForApproval) {
       if (!gio_case_reason) {
@@ -306,7 +346,7 @@ export const createClaim = async (req, res, next) => {
           is_subrogation: !!is_subrogation,
           is_recovery: !!is_recovery,
           is_reinsurance: !!is_reinsurance,
-          claim_number: claim_number || null,
+          claim_number: normalizedClaimNumber || null,
           final_approval_amount:
             final_approval_amount != null && final_approval_amount !== ""
               ? Number(final_approval_amount)

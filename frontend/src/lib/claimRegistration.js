@@ -258,11 +258,14 @@ export function generateApprovalReference() {
 }
 
 export async function findClaimsByClaimNumber(claimNumber) {
-  const n = (claimNumber || "").trim();
-  if (!n) return [];
+  const number = (claimNumber || "").trim();
+
+  if (!number) return [];
+
   const res = await api.get(
-    `/claims?claim_number=${encodeURIComponent(n)}&limit=20`,
+    `/claims?claim_number=${encodeURIComponent(number)}&limit=20`,
   );
+
   return res.data?.data || [];
 }
 
